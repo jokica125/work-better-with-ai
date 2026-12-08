@@ -50,10 +50,26 @@ After the reading, the assistant running the skill looks across all session reco
 
 The table by kind of work shows, per kind: sessions read, how many ended finished or mostly finished, corrections per 100 prompts, and estimated value. Kinds with fewer than two sessions are left out. Its counts are in the shared file; the patterns are not.
 
+## Before and after
+
+`trend` compares two stretches of time. The script notes the date of every run in `meta/runs.json`. When an earlier run is at least 7 days old (and at most 120), the split is that day: the days since then against the same number of days before. Otherwise it is the last 30 days against the 30 before. From the logs: prompts, estimated value, share of prompts typed into a very long session, stops per 100 prompts, limit hits. From reading, only when at least three sessions that started in each stretch were read: corrections per 100 prompts and the share that ended finished or mostly finished. A number is called better or worse only when it moved by at least a tenth and by a minimum amount (3 points for shares, 1 per 100 prompts, 1 limit hit, 5 points for finished); otherwise "about the same". Amount of use is shown without a verdict.
+
+## Stops
+
+A stop is the person interrupting the assistant mid-answer or refusing an action it wanted to take (Claude Code: a "[Request interrupted" entry; Codex: a `turn_aborted` event). Counted in the person's own sessions, once per event even when a session was forked. At 10 or more stops and 10 or more per 100 prompts the report suggests asking for a short plan first.
+
+## Limits by day
+
+`limit_days` holds the number of limit hits per calendar day (local time). The report draws the last 26 weeks as one square per day and names the weekday when at least 35% of four or more hits fall on it.
+
+## Plan
+
+`plans` in `prices.json` lists monthly subscription prices as found on the vendors' pricing pages on the date given there. The report sets the last 30 days of use, at list prices, against them per tool: below the cheapest plan, between two plans, or above the largest. When the person says what they pay (`--plan`, kept in `plan.json`), their own plan is used and the report says how many times its price the use was worth. A tool with use on models that have no known price is never called under-used. This is a yardstick for "is the plan used", not a saving.
+
 ## The team view
 
-Every chart has one row per person, labelled with the name on their file. In the grid of patterns a cell is shaded by how often the pattern shows for that person, and framed when it passes the same threshold at which their own report recommends a change. Reading-based cells are fractions of the sessions read for that person, often a small number, so a single cell is a hint, not a measurement.
+Every chart has one row per person, labelled with the name on their file. In the grid of patterns a cell is shaded by how often the pattern shows for that person, and framed when it passes the same threshold at which their own report recommends a change. Reading-based cells are fractions of the sessions read for that person, often a small number, so a single cell is a hint, not a measurement. "The next step for each person" takes the first item of that person's own report (their habits before setup) and one thing that already goes well. "Who moved" shows each person's before-and-after numbers; the periods are each person's own. The plan table and the limit calendars are per person as well.
 
 ## The shared file
 
-Built field by field from an allowed list: counts, shares, dollar estimates and names from fixed category lists, plus the person's name unless they chose to leave it off. A category a reader made up is dropped. It has no session titles, messages, quotes, file names, free-text advice or hours worked, and personal use is folded into "other". It still describes how one named person works, so it is theirs to send or not.
+Built field by field from an allowed list: counts, shares, dollar estimates and names from fixed category lists, plus the person's name (always). It also carries the before-and-after numbers, limit hits per day and, if the person said it, what their plan costs a month. A category a reader made up is dropped. It has no session titles, messages, quotes, file names, free-text advice or hours worked, and personal use is folded into "other". It still describes how one named person works, so it is theirs to send or not.

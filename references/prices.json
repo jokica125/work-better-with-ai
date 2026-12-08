@@ -6,16 +6,148 @@
     "https://developers.openai.com/api/docs/pricing"
   ],
   "models": [
-    {"match": "fable|mythos", "vendor": "anthropic", "in": 8, "out": 40, "cache_read": 0.2, "cache_write": 10, "cache_write_1h": 16},
-    {"match": "opus-5", "vendor": "anthropic", "in": 4, "out": 20, "cache_read": 0.2, "cache_write": 5, "cache_write_1h": 8},
-    {"match": "opus-4", "vendor": "anthropic", "in": 5, "out": 25, "cache_read": 0.5, "cache_write": 6.25, "cache_write_1h": 10},
-    {"match": "^gpt-5\\.6-sol", "vendor": "openai", "in": 5, "out": 30, "cache_read": 0.5, "cache_write": 6.25},
-    {"match": "^gpt-5\\.6-terra", "vendor": "openai", "in": 2, "out": 12, "cache_read": 0.2, "cache_write": 2.5},
-    {"match": "sonnet-5", "vendor": "anthropic", "in": 2, "out": 10, "cache_read": 0.1, "cache_write": 2.5, "cache_write_1h": 4},
-    {"match": "haiku-5", "vendor": "anthropic", "in": 0.1, "out": 0.5, "cache_read": 0.01, "cache_write": 0.125, "cache_write_1h": 0.2, "above_tokens": 100000, "above": {"in": 0.5, "out": 2.5, "cache_read": 0.05, "cache_write": 0.625, "cache_write_1h": 1}},
-    {"match": "^gpt-6\\.1-sol", "vendor": "openai", "in": 2, "out": 10, "cache_read": 0.1},
-    {"match": "^gpt-6-sol", "vendor": "openai", "in": 2, "out": 10, "cache_read": 0.2},
-    {"match": "^gpt-6-astra", "vendor": "openai", "in": 10, "out": 50, "cache_read": 1, "cache_write": 12.5},
-    {"match": "^gpt-6-luna", "vendor": "openai", "in": 0.1, "out": 0.5, "cache_read": 0.01, "cache_write": 0.125}
-  ]
+    {
+      "match": "fable|mythos",
+      "vendor": "anthropic",
+      "in": 8,
+      "out": 40,
+      "cache_read": 0.2,
+      "cache_write": 10,
+      "cache_write_1h": 16
+    },
+    {
+      "match": "opus-5",
+      "vendor": "anthropic",
+      "in": 4,
+      "out": 20,
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "cache_write_1h": 8
+    },
+    {
+      "match": "opus-4",
+      "vendor": "anthropic",
+      "in": 5,
+      "out": 25,
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "cache_write_1h": 10
+    },
+    {
+      "match": "^gpt-5\\.6-sol",
+      "vendor": "openai",
+      "in": 5,
+      "out": 30,
+      "cache_read": 0.5,
+      "cache_write": 6.25
+    },
+    {
+      "match": "^gpt-5\\.6-terra",
+      "vendor": "openai",
+      "in": 2,
+      "out": 12,
+      "cache_read": 0.2,
+      "cache_write": 2.5
+    },
+    {
+      "match": "sonnet-5",
+      "vendor": "anthropic",
+      "in": 2,
+      "out": 10,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "cache_write_1h": 4
+    },
+    {
+      "match": "haiku-5",
+      "vendor": "anthropic",
+      "in": 0.1,
+      "out": 0.5,
+      "cache_read": 0.01,
+      "cache_write": 0.125,
+      "cache_write_1h": 0.2,
+      "above_tokens": 100000,
+      "above": {
+        "in": 0.5,
+        "out": 2.5,
+        "cache_read": 0.05,
+        "cache_write": 0.625,
+        "cache_write_1h": 1
+      }
+    },
+    {
+      "match": "^gpt-6\\.1-sol",
+      "vendor": "openai",
+      "in": 2,
+      "out": 10,
+      "cache_read": 0.1
+    },
+    {
+      "match": "^gpt-6-sol",
+      "vendor": "openai",
+      "in": 2,
+      "out": 10,
+      "cache_read": 0.2
+    },
+    {
+      "match": "^gpt-6-astra",
+      "vendor": "openai",
+      "in": 10,
+      "out": 50,
+      "cache_read": 1,
+      "cache_write": 12.5
+    },
+    {
+      "match": "^gpt-6-luna",
+      "vendor": "openai",
+      "in": 0.1,
+      "out": 0.5,
+      "cache_read": 0.01,
+      "cache_write": 0.125
+    }
+  ],
+  "plans": {
+    "as_of": "2026-12-08",
+    "about": "Monthly subscription prices in US dollars, used only to say how a person's last 30 days of use compares with what a plan costs. Checked on the vendors' own pricing pages on the date above; a plan whose price was not shown there is left out. Edit here, or in prices.json in the output folder, when prices change.",
+    "sources": [
+      "https://claude.com/pricing",
+      "https://chatgpt.com/codex/pricing/"
+    ],
+    "claude": [
+      {
+        "name": "Pro",
+        "usd": 20
+      },
+      {
+        "name": "Team Standard seat",
+        "usd": 25
+      },
+      {
+        "name": "Max",
+        "usd": 100
+      },
+      {
+        "name": "Team Premium seat",
+        "usd": 125
+      },
+      {
+        "name": "Ultra",
+        "usd": 200
+      }
+    ],
+    "codex": [
+      {
+        "name": "Business",
+        "usd": 20
+      },
+      {
+        "name": "Pro 100",
+        "usd": 100
+      },
+      {
+        "name": "Pro 200",
+        "usd": 200
+      }
+    ]
+  }
 }

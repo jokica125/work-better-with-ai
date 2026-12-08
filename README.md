@@ -2,6 +2,8 @@
 
 A skill for Claude Code and OpenAI Codex that shows you what to change so you correct the assistant less, hit usage limits less and finish more of what you start. For a team, it shows who needs which kind of help.
 
+Other tools tell you what your AI costs. This one tells you what to do differently, and your sessions never leave your computer.
+
 You ask your assistant "how am I doing with Claude?" (or Codex). It reads the session logs already on your computer and writes a report you open in the browser. No API key, no terminal work, nothing uploaded by the skill.
 
 ![Team page built from five invented people](docs/team-demo.png)
@@ -16,12 +18,16 @@ You ask your assistant "how am I doing with Claude?" (or Codex). It reads the se
 - Standing rules to paste into your assistant's instructions, built from what you had to repeat.
 - What already works and is worth keeping.
 - Where the use goes: the largest sessions, week by week, by model, main conversation against helper agents, and how much is spent re-reading long history.
-- Why you correct the assistant, by cause, and how different kinds of work end.
+- Why you correct the assistant, by cause, how often you stop it mid-answer, and how different kinds of work end.
+- Is it getting better: the time since your last report against the same stretch before it, so you see whether the changes helped.
+- Usage limits as a calendar, one square per day, so a habit like "every Thursday" shows.
+- Are you using what you pay for: your last 30 days at list prices against what a plan costs.
+- Every chart has a PNG button, for pasting into slides.
 
 **For a team lead**
 
 - Each person gets one small file to send: counts and fixed categories only. No session titles, no messages, no file names.
-- The lead combines those files into one page: every person by name, how their sessions end, where each one needs help, what to practise first as a team, and shared instructions worth adding for everyone.
+- The lead combines those files into one page: every person by name, how their sessions end, where each one needs help, the one next step for each person, who moved since their last report, what to practise first as a team, shared instructions worth adding for everyone, and whether each person's plan fits their use.
 
 ## Install
 
@@ -62,7 +68,7 @@ Reading sessions uses your normal plan. Reading more sessions gives better findi
 
 - Everything runs on your computer. The skill sends nothing anywhere; the only thing that leaves is what your assistant normally sends to its own model while reading.
 - `report.html`, `insights.json`, `verdicts/` and `meta/` are private. They contain session titles and descriptions of your work. Do not share them.
-- The file to share holds numbers and fixed categories, and **always carries your name**. The team page shows every person by name. Know this before you send it.
+- The file to share holds numbers and fixed categories, and **always carries your name**. If you tell the assistant what your plan costs, that amount is in the file too. The team page shows every person by name. Know this before you send it.
 - Passwords, keys and tokens are masked before a transcript is read: known key formats, long codes, and values that follow words like "password" or "token" with a `:` or `=`.
 
 ## Limits worth knowing
@@ -71,7 +77,8 @@ Reading sessions uses your normal plan. Reading more sessions gives better findi
 - Findings come from a sample. People do different work, so the team page is for deciding who needs which help, not for ranking.
 - Different models judge differently. In our tests Codex read the same kind of sessions more strictly than Claude, so compare people only when the same assistant did the reading.
 - Models without a known list price are counted in tokens and left out of dollar figures; the report names them.
-- Prices are in `references/prices.json` and need updating when list prices change.
+- Prices are in `references/prices.json` and need updating when list prices change. Plan prices there were read from the vendors' pricing pages on the date in the file; the plan comparison is a yardstick, since list prices and subscriptions are not the same thing.
+- The before-and-after table needs time: on a first run it compares the last 30 days with the 30 before, and reading-based rows appear only when at least three sessions were read in each period.
 
 ## Layout
 

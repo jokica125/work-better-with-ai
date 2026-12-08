@@ -42,7 +42,7 @@ main{max-width:980px;margin:0 auto;padding:36px 20px 90px}h1{font-size:30px;marg
 .bars{display:grid;grid-template-columns:minmax(120px,36%) 1fr max-content;gap:7px 12px;align-items:center}
 .bars i{display:block;height:16px;border-radius:0 4px 4px 0;background:var(--bar);min-width:2px}.bars i.user{background:var(--user)}.bars i.mut{background:var(--o5)}
 .bars .v{font-variant-numeric:tabular-nums;color:var(--mut);font-size:14px}
-@media(max-width:560px){.bars{grid-template-columns:1fr max-content}.bars span:first-child{grid-column:1/-1;margin-top:6px}}
+@media(max-width:560px){.bars{grid-template-columns:1fr max-content}.bars .l{grid-column:1/-1;margin-top:6px}}
 /* stacked bar */
 .stack{display:flex;gap:2px;height:30px;border-radius:6px;overflow:hidden;background:var(--card)}.stack.thin{height:16px;border-radius:4px}
 .seg{min-width:2px;color:#fff;font-size:12px;font-weight:600;line-height:30px;padding:0 6px;overflow:hidden;white-space:nowrap;text-overflow:clip}.seg.dark{color:#0b0b0b}.stack.thin .seg{padding:0;font-size:0}
@@ -60,15 +60,53 @@ li{margin:3px 0}.ok{list-style:none;padding:0}.ok li{padding-left:28px;position:
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;white-space:pre-wrap;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;margin:8px 0}
 .copy{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:4px 12px;cursor:pointer}
 details{margin:12px 0}summary{cursor:pointer;font-weight:600}
-@media print{details{display:block}.copy{display:none}}
+.fig{position:relative}.fig>h2,.fig>h3{padding-right:56px}.png{position:absolute;right:0;top:0;font:inherit;font-size:11px;border:1px solid var(--line);background:var(--card);color:var(--mut);border-radius:6px;padding:1px 7px;cursor:pointer;opacity:.6}.png:hover{opacity:1}.fig.nh>.png{top:-24px}
+.dl{font-weight:600;white-space:nowrap}.dl.better{color:var(--goodink)}.dl.worse{color:var(--bad)}.dl.same{color:var(--mut);font-weight:400}
+@media print{details{display:block}.copy,.png{display:none}}
 """
 
-JS = "function cp(b){var t=b.parentNode.querySelector('pre').innerText;navigator.clipboard&&navigator.clipboard.writeText(t).then(function(){var o=b.textContent;b.textContent='✓';setTimeout(function(){b.textContent=o},1200)})}"
+PNG_JS = """function png(b){var f=b.parentNode,r=f.getBoundingClientRect(),p=16,w=Math.ceil(r.width)+2*p,h=Math.ceil(r.height)+2*p,c=f.cloneNode(true);
+c.querySelectorAll('.png,.copy').forEach(function(x){x.remove()});c.style.margin='0';
+var cs=getComputedStyle(document.body),css=document.querySelector('style').textContent.split('&').join('&amp;').split('<').join('&lt;');
+var svg="<svg xmlns='http://www.w3.org/2000/svg' width='"+w+"' height='"+h+"' viewBox='0 0 "+w+" "+h+"'><foreignObject x='0' y='0' width='"+w+"' height='"+h+"'><div xmlns='http://www.w3.org/1999/xhtml' style='box-sizing:border-box;width:"+w+"px;height:"+h+"px;padding:"+p+"px;background:"+cs.backgroundColor+";color:"+cs.color+";font:16px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif'><style>"+css+" h2,h3{margin-top:0}</style>"+new XMLSerializer().serializeToString(c)+"</div></foreignObject></svg>";
+var im=new Image();im.onload=function(){try{var k=2,cv=document.createElement('canvas');cv.width=w*k;cv.height=h*k;var x=cv.getContext('2d');x.scale(k,k);x.drawImage(im,0,0,w,h);var a=document.createElement('a');a.download=(f.getAttribute('data-name')||'chart')+'.png';a.href=cv.toDataURL('image/png');document.body.appendChild(a);a.click();a.remove();window.__png=a.href.length}catch(e){window.__png='error: '+e;alert(b.getAttribute('data-fail'))}};
+im.onerror=function(){window.__png='error: image';alert(b.getAttribute('data-fail'))};im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)}"""
+
+JS = PNG_JS + "function cp(b){var t=b.parentNode.querySelector('pre').innerText;navigator.clipboard&&navigator.clipboard.writeText(t).then(function(){var o=b.textContent;b.textContent='✓';setTimeout(function(){b.textContent=o},1200)})}"
 
 
 def page(title, body, lang):
     return (f'<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{E(title)}</title>'
             f'<style>{CSS}</style></head><body><main>{body}</main><script>{JS}</script></body></html>')
+
+
+PNG_FAIL = 'This browser could not save the picture. Take a screenshot instead.'
+
+def fig(inner, name='chart', head=True):
+    """Wraps a chart (with its heading, when head) so it gets a button that saves it as a PNG picture."""
+    if not inner: return ''
+    return f"<div class='fig{'' if head else ' nh'}' data-name='{E(name)}'><button class='png' onclick='png(this)' data-fail='{E(PNG_FAIL)}'>PNG</button>{inner}</div>"
+
+
+def calendar(days, end, weeks=26, month=lambda d: d[5:7], wd=('M', '', 'W', '', 'F', '', ''), unit='', cell=13):
+    """days: {iso date: count}. One square per day, weeks as columns (Monday on top), the last column is the week of end."""
+    import datetime as dt
+    e = dt.date.fromisoformat(end); start = e - dt.timedelta(days=e.weekday() + 7 * (weeks - 1)); L, T, s = 20, 16, cell + 2; g = []; last = None
+    for i, t in enumerate(wd):
+        if t: g.append(f"<text x='0' y='{T + i * s + cell - 2}'>{E(t)}</text>")
+    for w in range(weeks):
+        mon = start + dt.timedelta(days=7 * w)
+        if mon.month != last:
+            last = mon.month
+            if w < weeks - 1: g.append(f"<text x='{L + w * s}' y='{T - 5}'>{E(month(mon.isoformat()))}</text>")
+        for d in range(7):
+            day = mon + dt.timedelta(days=d)
+            if day > e: continue
+            n = days.get(day.isoformat(), 0)
+            fill = "fill='var(--off)'" if not n else f"fill='var(--bad)' fill-opacity='{1 if n >= 3 else 0.7 if n == 2 else 0.45}'"
+            g.append(f"<rect x='{L + w * s}' y='{T + d * s}' width='{cell}' height='{cell}' rx='3' {fill}><title>{day.isoformat()}: {n} {E(unit)}</title></rect>")
+    W = L + weeks * s; H = T + 7 * s
+    return f"<svg viewBox='0 0 {W} {H}' role='img' style='width:{W}px;max-width:100%'>{''.join(g)}</svg>"
 
 
 def metric(big, label, status='', status_text='', extra='', small=''):
@@ -87,7 +125,7 @@ def dots(parts, total=None):
 def bars(rows, fmt=str):
     """rows: (label, value) or (label, value, css class). Horizontal bars with the value at the end."""
     mx = max((r[1] for r in rows), default=1) or 1
-    return "<div class='bars'>" + ''.join(f"<span>{E(r[0])}</span><i class='{r[2] if len(r) > 2 else ''}' style='width:{100 * r[1] / mx:.1f}%'></i><span class='v'>{fmt(r[1])}</span>" for r in rows) + '</div>'
+    return "<div class='bars'>" + ''.join(f"<span class='l'>{E(r[0])}</span><i class='{r[2] if len(r) > 2 else ''}' style='width:{100 * r[1] / mx:.1f}%'></i><span class='v'>{fmt(r[1])}</span>" for r in rows) + '</div>'
 
 
 DARK_TEXT = {'o3', 'o5', 's4'}

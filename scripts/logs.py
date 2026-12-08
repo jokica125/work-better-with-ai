@@ -191,7 +191,7 @@ def scan_file(path, side, S):
             if is_tr or side: continue
             org = o.get('origin'); kind = org.get('kind') if isinstance(org, dict) else None
             tx = STRIP.sub('', text or '').lstrip()
-            if tx.startswith('[Request interrupted'): S['interrupts'] += 1; continue
+            if tx.startswith('[Request interrupted'): S['interrupts'] += 1; S['stops'].append(o.get('timestamp')); continue
             if kind == 'human' or (kind is None and tx and not tx.startswith(SYN) and o.get('turnOrigin') in (None, 'human')):
                 S['prompts'].append((o.get('timestamp'), hashlib.md5(tx[:300].encode()).hexdigest()[:10], len(tx)))
             elif tx.startswith('<scheduled-task') and not S['prompts']: S['sched'] = True
@@ -199,7 +199,7 @@ def scan_file(path, side, S):
 
 def scan_session(main):
     S = dict(calls={}, tool_ids=set(), title=None, compactions=0, tool_results=0, tool_errors=0, interrupts=0,
-             prompts=[], sched=False, limits=[], cost_state={}, unreadable=0)
+             prompts=[], sched=False, limits=[], cost_state={}, unreadable=0, stops=[])
     scan_file(main, False, S)
     d = main[:-6]
     if os.path.isdir(d):
@@ -217,7 +217,7 @@ def scan_session(main):
     return dict(src='claude', id=os.path.basename(main)[:-6], path=main, title=S['title'], calls=list(S['calls'].values()),
                 prompts=S['prompts'], tools=len(S['tool_ids']), tool_results=S['tool_results'], limits=S['limits'],
                 tool_errors=S['tool_errors'], interrupts=S['interrupts'], compactions=S['compactions'], sched=S['sched'],
-                kind='human', parent=None, cost_rows=rows, unreadable=S['unreadable'])
+                kind='human', parent=None, cost_rows=rows, unreadable=S['unreadable'], stops=S['stops'])
 
 
 # ---------- Codex logs (~/.codex/sessions and archived_sessions, rollout-*.jsonl, older ones .jsonl.zst) ----------
@@ -299,7 +299,7 @@ def _cx_call(mid, t, model, u, effort, window):
 def scan_codex(path):
     """One Codex session file into the same shape scan_session returns. Lines can be many megabytes
     (pasted images), so the record type is read from the start of the line before anything is parsed."""
-    calls = {}; old = {}; seen_total = None; prompts = []; limits = []; tools = 0; aborted = 0; compactions = 0
+    calls = {}; old = {}; seen_total = None; prompts = []; limits = []; tools = 0; aborted = 0; compactions = 0; stops = []
     model = None; effort = None; window = None; meta = None; pct = {}; items = {}
     try:
         fh = cx_open(path)
@@ -317,7 +317,8 @@ def scan_codex(path):
                 if '"payload":{"type":"function_call"' in head or '"payload":{"type":"custom_tool_call"' in head: tools += 1; continue
                 if '"payload":{"type":"message"' not in head or '"role":"user"' not in head: continue
             elif t == 'event_msg':
-                if '"type":"turn_aborted"' in head: aborted += 1; continue
+                if '"type":"turn_aborted"' in head:
+                    aborted += 1; tm = re.search(r'"timestamp":"([^"]+)"', head); stops.append(tm.group(1) if tm else None); continue
                 if '"type":"item_completed"' in head:
                     k = CX_TOOL.search(l)
                     if k:
@@ -364,7 +365,7 @@ def scan_codex(path):
     return dict(src='codex', id=m.group(1) if m else os.path.basename(path).split('.jsonl')[0], path=path, title=None, calls=list(calls.values()),
                 prompts=prompts, tools=tools, tool_results=len(items), limits=limits, tool_errors=sum(items.values()), interrupts=aborted,
                 compactions=compactions, sched=False, kind=kind, parent=_find_key(src, 'parent_thread_id') or (meta.get('session_id') if meta.get('session_id') != meta.get('id') else None) or meta.get('forked_from_id'),
-                cost_rows=[], unreadable=0)
+                cost_rows=[], unreadable=0, stops=stops)
 
 
 def codex_db():

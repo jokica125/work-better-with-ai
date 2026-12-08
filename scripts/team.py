@@ -18,6 +18,9 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('files', nargs='+'); ap.add_argument('--min', type=int, default=1)
     ap.add_argument('--out', default=os.path.join(os.getcwd(), 'work-better-with-ai')); ap.add_argument('--lang', default='hr', choices=['hr', 'en'])
     a = ap.parse_args(); audit.LANG = a.lang
+    out = os.path.abspath(os.path.expanduser(a.out)); here = os.path.dirname(os.path.abspath(__file__))
+    audit.load_plans([os.path.join(out, 'prices.json'), os.path.join(here, '..', 'references', 'prices.json')])
+    viz.PNG_FAIL = L(viz.PNG_FAIL, 'Ovaj preglednik nije uspio spremiti sliku. Napravite snimku zaslona.')
     try: sys.stdout.reconfigure(encoding='utf-8')
     except Exception: pass
     latest = {}; old = []
@@ -73,7 +76,7 @@ def main():
     v, what = max(levers)
     if cost and v > 0.03 * cost: lead.append(L(f"The largest lever on use: {what}, about {money(v)} ({pc(round(100 * v / cost))} of the estimate).", f"Najveća poluga za manje korištenje: {what}, oko {money(v)} ({pc(round(100 * v / cost))} procjene)."))
     if lead: b.append(f"<p class='lead'>{E(' '.join(lead))}</p>")
-    b.append("<div class='score'>" + viz.metric(money(cost), L('estimated value of use at list prices', 'procijenjena vrijednost korištenja po cjeniku')) + ''.join(m) + '</div>' + (audit.outcome_legend(pool('outcome')) if R else ''))
+    b.append(viz.fig("<div class='score'>" + viz.metric(money(cost), L('estimated value of use at list prices', 'procijenjena vrijednost korištenja po cjeniku')) + ''.join(m) + '</div>' + (audit.outcome_legend(pool('outcome')) if R else ''), 'team-overview', False))
     b.append("<p class='note'>" + L('Dollar figures are estimates at list prices, not bills. ', 'Iznosi u dolarima procjena su po cjeniku, a ne računi. ') + L('Periods covered: ', 'Obuhvaćena razdoblja: ') + E(per) + ('. ' + L('The periods differ, so totals mix different stretches of time.', 'Razdoblja se razlikuju, pa zbrojevi miješaju različita vremena.') if len({(p['first'], p['last']) for p in P}) > 1 else '.') + "</p>")
     if n == 1:
         b.append("<div class='card'><h3>" + L('One person: not enough for a team priority', 'Jedna osoba: premalo za timski prioritet') + "</h3><p>" +
@@ -90,8 +93,8 @@ def main():
                     f"<td style='min-width:150px'>{viz.stack([(tl(k), oc.get(k, 0), OUT_CLS[k]) for k in OUTCOMES], nf, thin=True, legend=False) if oc else '·'}</td>" +
                     f"<td>{viz.ibar(r['corrections_per_100'], mx100, nf(r['corrections_per_100']), 'user') if r.get('corrections_per_100') is not None else '·'}</td>" +
                     f"<td>{viz.ibar(p['prompts_long_share'] or 0, 100, pc(p['prompts_long_share'] or 0))}</td><td class='r'>{nf(p['limit_hits']['total'])}</td><td>{viz.spark(wk)}</td></tr>")
-    b.append(f"<h2>{L('People at a glance', 'Ljudi na prvi pogled')}</h2><p class='h2sub'>{L('One row per person, largest use first.', 'Jedan red po osobi, najveće korištenje prvo.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Est. value of use', 'Procj. vrijednost korištenja')}</th><th class='r'>{L('Sessions', 'Sesija')}</th><th>{L('How the sessions read ended', 'Kako su završile pročitane sesije')}</th><th>{L('Corrections per 100 prompts', 'Ispravaka na 100 poruka')}</th><th>{L('Prompts in very long sessions', 'Poruke u vrlo dugim sesijama')}</th><th class='r'>{L('Limit hits', 'Ograničenja')}</th><th>{L('Last 26 weeks', 'Zadnjih 26 tjedana')}</th></tr>" + ''.join(rows) + '</table></div>' +
-             (audit.outcome_legend(pool('outcome')) if R else ''))
+    b.append(viz.fig(f"<h2>{L('People at a glance', 'Ljudi na prvi pogled')}</h2><p class='h2sub'>{L('One row per person, largest use first.', 'Jedan red po osobi, najveće korištenje prvo.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Est. value of use', 'Procj. vrijednost korištenja')}</th><th class='r'>{L('Sessions', 'Sesija')}</th><th>{L('How the sessions read ended', 'Kako su završile pročitane sesije')}</th><th>{L('Corrections per 100 prompts', 'Ispravaka na 100 poruka')}</th><th>{L('Prompts in very long sessions', 'Poruke u vrlo dugim sesijama')}</th><th class='r'>{L('Limit hits', 'Ograničenja')}</th><th>{L('Last 26 weeks', 'Zadnjih 26 tjedana')}</th></tr>" + ''.join(rows) + '</table></div>' +
+             (audit.outcome_legend(pool('outcome')) if R else ''), 'people'))
 
     # ----- who needs what: one cell per person and pattern
     sig = {p['_n']: signals(p) for p in P}
@@ -105,16 +108,55 @@ def main():
             (L('Unrelated tasks in one session', 'Nepovezani zadaci u jednoj sesiji'), lambda p: cell(p, 'split', rd(p).get('split_sessions') or 0, rd(p).get('sessions_read'))),
             (L('Had to repeat an instruction', 'Ponavljanje iste upute'), lambda p: cell(p, 'rules', rd(p).get('repeated_sessions') or 0, rd(p).get('sessions_read'))),
             (L('Prompts in very long sessions', 'Poruke u vrlo dugim sesijama'), lambda p: cell(p, 'split', 0, 0, p['prompts_long_share'] or 0)),
-            (L('Use by helper agents', 'Korištenje pomoćnih agenata'), lambda p: cell(p, 'helpers', 0, 0, p.get('helper_share') or 0))]
+            (L('Use by helper agents', 'Korištenje pomoćnih agenata'), lambda p: cell(p, 'helpers', 0, 0, p.get('helper_share') or 0)),
+            (L('Stopped the assistant, per 100 prompts', 'Zaustavljanja asistenta na 100 poruka'), lambda p: viz.heat_cell((p['stops_per_100'] or 0) / 100, nf(p['stops_per_100']), 'stops' in sig[p['_n']], cap=0.3) if p.get('stops_per_100') is not None else viz.heat_cell(None, ''))]
     b.append(f"<h2>{L('Who needs what', 'Kome što treba')}</h2><p class='h2sub'>{L('The darker the cell, the more often the pattern shows for that person. A framed cell passed the threshold at which their own report recommends a change.', 'Što je polje tamnije, obrazac se kod te osobe češće vidi. Uokvireno polje prešlo je prag na kojem i njezin vlastiti izvještaj preporučuje promjenu.')}</p>" +
-             f"<h3>{L('Habits of the person', 'Navike osobe')}</h3><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f"<th class='c'>{E(h)}</th>" for h, _ in cols) + '</tr>' +
-             ''.join(f"<tr><td class='name'>{E(p['_n'])}</td>" + ''.join(f(p) for _, f in cols) + '</tr>' for p in P) + '</table></div>' +
+             viz.fig(f"<h3>{L('Habits of the person', 'Navike osobe')}</h3><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f"<th class='c'>{E(h)}</th>" for h, _ in cols) + '</tr>' +
+             ''.join(f"<tr><td class='name'>{E(p['_n'])}</td>" + ''.join(f(p) for _, f in cols) + '</tr>' for p in P) + '</table></div>', 'habits') +
              "<p class='note'>" + L('Fractions are sessions read (for example 4/31: in 4 of the 31 sessions where it could be judged).', 'Razlomci su pročitane sesije (na primjer 4/31: u 4 od 31 sesije u kojoj se to moglo procijeniti).') + '</p>')
     if R:
         fk = [k for k, _ in FIXES if k != 'other']
-        b.append(f"<h3>{L('Where the assistant let them down', 'Gdje je asistent zakazao')}</h3><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f"<th class='c'>{E(tl(dict(FIXES)[k]))}</th>" for k in fk) + '</tr>' +
-                 ''.join(f"<tr><td class='name'>{E(p['_n'])}</td>" + ''.join(cell(p, 'fix:' + k, (rd(p).get('assistant_fix_themes') or {}).get(k, 0), rd(p).get('sessions_read')) for k in fk) + '</tr>' for p in P) + '</table></div>' +
+        b.append(viz.fig(f"<h3>{L('Where the assistant let them down', 'Gdje je asistent zakazao')}</h3><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f"<th class='c'>{E(tl(dict(FIXES)[k]))}</th>" for k in fk) + '</tr>' +
+                 ''.join(f"<tr><td class='name'>{E(p['_n'])}</td>" + ''.join(cell(p, 'fix:' + k, (rd(p).get('assistant_fix_themes') or {}).get(k, 0), rd(p).get('sessions_read')) for k in fk) + '</tr>' for p in P) + '</table></div>', 'assistant') +
                  "<p class='note'>" + L('The main thing the assistant should have done differently, counted in sessions read. Shared instructions help here more than individual coaching.', 'Glavna stvar koju je asistent trebao napraviti drugačije, brojeno u pročitanim sesijama. Ovdje više pomažu zajedničke upute nego rad s pojedincem.') + '</p>')
+
+    # ----- one next step per person
+    def evidence(p, k, s):
+        if s.get('a') is not None and s.get('b'): return of(s['a'], s['b']) + L(' sessions read', ' pročitanih sesija')
+        if k == 'split': return pc(p['prompts_long_share'] or 0) + L(' of prompts in very long sessions', ' poruka u vrlo dugim sesijama')
+        if k == 'helpers': return pc(p.get('helper_share') or 0) + L(' of use goes to helper agents', ' korištenja ide na pomoćne agente')
+        if k == 'limits': return L(f"{p['limit_hits']['total']} limit hits", f"{p['limit_hits']['total']} nailazaka na ograničenje")
+        if k == 'stops': return nf(p.get('stops_per_100') or 0) + L(' stops per 100 prompts', ' zaustavljanja na 100 poruka')
+        if k == 'cold': return money(p.get('cold_restart_cost') or 0) + L(' re-loading history after breaks', ' za ponovno učitavanje povijesti nakon pauza')
+        if k == 'tools': return pc(p.get('tool_error_rate') or 0) + L(' of tool calls failed', ' poziva alata palo je')
+        return ''
+    def strength(p):
+        r = rd(p); n = r.get('sessions_read') or 0; oc = r.get('outcome') or {}; done = oc.get('finished', 0) + oc.get('mostly finished', 0)
+        if n >= 5 and done >= 0.85 * n: return L(f'gets work over the line ({of(done, n)} sessions read)', f'dovodi posao do kraja ({of(done, n)} pročitanih sesija)')
+        yes, no = chk(p).get('yes', 0), chk(p).get('no', 0)
+        if yes >= 5 and yes >= 0.7 * (yes + no): return L(f'checks the result before accepting it ({of(yes, yes + no)})', f'provjerava rezultat prije prihvaćanja ({of(yes, yes + no)})')
+        j = r.get('brief_judged') or 0
+        if j >= 5 and (r.get('brief_gap_sessions') or 0) <= 0.1 * j: return L('first messages carry what is needed', 'prve poruke sadrže što treba')
+        if (p['prompts_long_share'] or 0) < 10 and p['prompts'] >= 20: return L('rarely works in very long sessions', 'rijetko radi u vrlo dugim sesijama')
+        return '·'
+    rows = []
+    for p in P:
+        pick = audit.next_week(audit.advice(p))[:1]
+        if pick: x = pick[0]; rows.append(f"<tr><td class='name'>{E(p['_n'])}</td><td><b>{E(x['title'])}</b></td><td>{E(evidence(p, x['key'], sig[p['_n']][x['key']]))}</td><td>{E(strength(p))}</td></tr>")
+        else: rows.append(f"<tr><td class='name'>{E(p['_n'])}</td><td>{L('nothing stands out yet', 'zasad ništa ne odskače')}</td><td></td><td>{E(strength(p))}</td></tr>")
+    b.append(viz.fig(f"<h2>{L('The next step for each person', 'Sljedeći korak za svaku osobu')}</h2><p class='h2sub'>{L('The one thing each person would gain most from, by their own report, and what already goes well. A starting point for a conversation with them.', 'Jedna stvar od koje bi svaka osoba imala najviše koristi, prema njezinu vlastitom izvještaju, i ono što joj već ide dobro. Polazište za razgovor s njom.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Work on next', 'Na čemu raditi')}</th><th>{L('Why', 'Zašto')}</th><th>{L('Already goes well', 'Već ide dobro')}</th></tr>" + ''.join(rows) + '</table></div>', 'next-steps'))
+
+    # ----- who moved
+    tk = [('prompts_long_share', L('Prompts in very long sessions', 'Poruke u vrlo dugim sesijama')), ('stops_per_100', L('Stops per 100 prompts', 'Zaustavljanja na 100 poruka')),
+          ('limit_hits', L('Limit hits', 'Nailasci na ograničenje')), ('corrections_per_100', L('Corrections per 100 prompts', 'Ispravci na 100 poruka')), ('done_share', L('Finished or mostly finished', 'Dovršeno ili uglavnom dovršeno'))]
+    rows = []
+    for p in P:
+        t = p.get('trend'); tr = {k: (x, y, v) for k, _, x, y, v in audit.trend_rows(t)}
+        if not tr: continue
+        when = L(f"since {date(t['since'])}", f"od {date(t['since'])}") if t.get('since') else L('last 30 days', 'zadnjih 30 dana')
+        rows.append(f"<tr><td class='name'>{E(p['_n'])}</td><td class='note'>{E(when)}</td>" + ''.join(f"<td>{E(tr[k][0])} → {E(tr[k][1])}<br>{audit.verdict_html(tr[k][2])}</td>" if k in tr else "<td style='color:var(--mut)'>·</td>" for k, _ in tk) + '</tr>')
+    if rows:
+        b.append(viz.fig(f"<h2>{L('Who moved', 'Tko se pomaknuo')}</h2><p class='h2sub'>{L('Each person: the time since their previous report (or their last 30 days) against the same number of days before. The last two columns come from sessions read and show only where at least three were read in each period.', 'Svaka osoba: razdoblje od njezina prethodnog izvještaja (ili zadnjih 30 dana) u odnosu na jednako dugo razdoblje prije. Zadnja dva stupca dolaze iz pročitanih sesija i prikazuju se samo gdje su u svakom razdoblju pročitane barem tri.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Period', 'Razdoblje')}</th>" + ''.join(f'<th>{E(h)}</th>' for _, h in tk) + '</tr>' + ''.join(rows) + '</table></div>', 'who-moved'))
 
     # ----- what to do first, with names
     seen = collections.defaultdict(list)
@@ -166,8 +208,8 @@ def main():
         def crow(name, cc):
             t = sum(cc.values())
             return f"<tr><td class='name'>{E(name)}</td>" + ''.join(viz.heat_cell(cc.get(k, 0) / t if t else None, nf(cc.get(k, 0)), cap=0.4) for k in ck) + f"<td class='r'>{nf(t)}</td></tr>"
-        b.append(f"<h2>{L('What people correct the assistant for', 'Zbog čega ljudi ispravljaju asistenta')}</h2><p class='h2sub'>{L('Count of corrections in the sessions read; shading is the share within that person.', 'Broj ispravaka u pročitanim sesijama; sjena je udio unutar te osobe.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f"<th class='c'>{E(lab(k))}</th>" for k in ck) + f"<th class='r'>{L('All', 'Ukupno')}</th></tr>" +
-                 ''.join(crow(p['_n'], rd(p).get('corrections_by_cause') or {}) for p in P if rd(p)) + (crow(L('Whole team', 'Cijeli tim'), corr) if n > 1 else '') + '</table></div>')
+        b.append(viz.fig(f"<h2>{L('What people correct the assistant for', 'Zbog čega ljudi ispravljaju asistenta')}</h2><p class='h2sub'>{L('Count of corrections in the sessions read; shading is the share within that person.', 'Broj ispravaka u pročitanim sesijama; sjena je udio unutar te osobe.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f"<th class='c'>{E(lab(k))}</th>" for k in ck) + f"<th class='r'>{L('All', 'Ukupno')}</th></tr>" +
+                 ''.join(crow(p['_n'], rd(p).get('corrections_by_cause') or {}) for p in P if rd(p)) + (crow(L('Whole team', 'Cijeli tim'), corr) if n > 1 else '') + '</table></div>', 'corrections'))
 
     # ----- kinds of work, per person and together
     if R:
@@ -175,9 +217,9 @@ def main():
         for x in R:
             for k, v in (x.get('work_mix') or {}).items(): wm[k].update({a2: c for a2, c in v.items() if isinstance(c, (int, float))})
         kinds = [k for k, _ in sorted(wm.items(), key=lambda x: -x[1]['sessions'])][:8]; kc = {k: f's{i + 1}' for i, k in enumerate(kinds)}
-        b.append(f"<h2>{L('What the assistant is used for, and how it goes', 'Za što se asistent koristi i kako ide')}</h2><p class='h2sub'>{L('Sessions read, by kind of work.', 'Pročitane sesije, po vrsti posla.')}</p><div class='wrap'><table>" +
+        b.append(viz.fig(f"<h2>{L('What the assistant is used for, and how it goes', 'Za što se asistent koristi i kako ide')}</h2><p class='h2sub'>{L('Sessions read, by kind of work.', 'Pročitane sesije, po vrsti posla.')}</p><div class='wrap'><table>" +
                  ''.join(f"<tr><td class='name'>{E(p['_n'])}</td><td style='width:75%'>{viz.stack([(tl(k), ((rd(p).get('work_mix') or {}).get(k) or {}).get('sessions', 0), kc[k]) for k in kinds], nf, legend=False)}</td></tr>" for p in P if rd(p)) +
-                 '</table></div>' + viz.legend([(tl(k), kc[k]) for k in kinds]) + audit.kinds_table(wm))
+                 '</table></div>' + viz.legend([(tl(k), kc[k]) for k in kinds]) + audit.kinds_table(wm), 'kinds'))
 
     # ----- use
     b.append(f"<h2>{L('Where the use goes', 'Na što odlazi korištenje')}</h2>")
@@ -189,16 +231,30 @@ def main():
         top = [p['_n'] for p in P[:7]]; rest = len(P) > 7
         ser = [f's{i + 1}' for i in range(len(top))] + (['s9'] if rest else [])
         data = [(w, [wk[w].get(nm, 0) for nm in top] + ([sum(v for k, v in wk[w].items() if k not in top)] if rest else [])) for w in sorted(wk)]
-        b.append(f"<h3>{L('Week by week, by person', 'Tjedan po tjedan, po osobi')}</h3>" + viz.weekbars(data, money, dict(lw), L('limit hits', 'nailazaka na ograničenje'), month, series=ser) +
-                 viz.legend(list(zip(top, ser)) + ([(L('others', 'ostali'), 's9')] if rest else [])) + ("<p class='note'>" + L('Red dots: weeks in which someone hit a usage limit, with how many times.', 'Crvene točke: tjedni u kojima je netko naišao na ograničenje, s brojem nailazaka.') + '</p>' if lw else ''))
+        b.append(viz.fig(f"<h3>{L('Week by week, by person', 'Tjedan po tjedan, po osobi')}</h3>" + viz.weekbars(data, money, dict(lw), L('limit hits', 'nailazaka na ograničenje'), month, series=ser) +
+                 viz.legend(list(zip(top, ser)) + ([(L('others', 'ostali'), 's9')] if rest else [])) + ("<p class='note'>" + L('Red dots: weeks in which someone hit a usage limit, with how many times.', 'Crvene točke: tjedni u kojima je netko naišao na ograničenje, s brojem nailazaka.') + '</p>' if lw else ''), 'weeks'))
     mc = C()
     for p in P: mc.update(p.get('model_cost') or {})
     models = [k for k, _ in mc.most_common(7)]; mcl = {k: f's{i + 1}' for i, k in enumerate(models)}
     def mparts(p):
         d = p.get('model_cost') or {}; o = sum(v for k, v in d.items() if k not in mcl)
         return [(k, d.get(k, 0), mcl[k]) for k in models] + ([(L('other', 'ostalo'), o, 's9')] if o else [])
-    b.append(f"<h3>{L('By model, by person', 'Po modelu, po osobi')}</h3><div class='wrap'><table>" + ''.join(f"<tr><td class='name'>{E(p['_n'])}</td><td style='width:68%'>{viz.stack(mparts(p), money, scale=mxc, legend=False)}</td><td class='r'>{money(p['cost'] or 0)}</td></tr>" for p in P) + '</table></div>' +
-             viz.legend([(k, mcl[k]) for k in models] + ([(L('other', 'ostalo'), 's9')] if len(mc) > 7 else [])))
+    b.append(viz.fig(f"<h3>{L('By model, by person', 'Po modelu, po osobi')}</h3><div class='wrap'><table>" + ''.join(f"<tr><td class='name'>{E(p['_n'])}</td><td style='width:68%'>{viz.stack(mparts(p), money, scale=mxc, legend=False)}</td><td class='r'>{money(p['cost'] or 0)}</td></tr>" for p in P) + '</table></div>' +
+             viz.legend([(k, mcl[k]) for k in models] + ([(L('other', 'ostalo'), 's9')] if len(mc) > 7 else [])), 'models'))
+    # ----- is what is paid for being used; limits by day
+    rows = []; last = max(p['last'] for p in P)
+    for p in P:
+        lines, h30 = audit.plan_lines(p)
+        for i, x in enumerate(lines):
+            say = (L('barely used: less than a plan costs', 'jedva se koristi: manje nego što stoji plan') if x['low'] else L('often at the limit: habits first, then a larger plan', 'često na ograničenju: prvo navike, pa veći plan') if h30 >= 3 and not i else '' if x['unpriced'] or i else L('in use', 'koristi se'))
+            rows.append(f"<tr><td class='name'>{E(p['_n']) if not i else ''}</td><td>{E(x['name'])}</td><td>{E(x['phrase'])}</td><td class='r'>{nf(h30) if not i else ''}</td><td>{E(say)}</td></tr>")
+    if rows:
+        b.append(viz.fig(f"<h3>{L('Is what you pay for being used', 'Koristi li se ono što se plaća')}</h3><p class='note'>{L('Each person: use in their last 30 days at list prices, against what a monthly plan costs. Where a person said which plan they have, that plan is used; otherwise the listed plans serve as a yardstick.', 'Svaka osoba: korištenje u njezinih zadnjih 30 dana po cjeniku, u odnosu na cijenu mjesečnog plana. Gdje je osoba rekla koji plan ima, koristi se taj; inače kao mjerilo služe planovi s cjenika.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Tool', 'Alat')}</th><th>{L('Last 30 days', 'Zadnjih 30 dana')}</th><th class='r'>{L('Limit hits in those days', 'Nailazaka na ograničenje u tim danima')}</th><th>{L('Reading', 'Što to znači')}</th></tr>" + ''.join(rows) + '</table></div>', 'plans'))
+    cal = [p for p in P if sum((p.get('limit_days') or {}).values())]
+    if cal:
+        b.append(viz.fig(f"<h3>{L('Days on which a usage limit was hit, by person', 'Dani s nailaskom na ograničenje, po osobi')}</h3><div class='wrap'><table>" +
+                         ''.join(f"<tr><td class='name'>{E(p['_n'])}</td><td>{audit.calendar_of(p['limit_days'], last, 26, 9)}</td><td class='r'>{nf(sum(p['limit_days'].values()))}</td></tr>" for p in cal) + '</table></div>' +
+                         "<p class='note'>" + L('Last 26 weeks, one square per day, Monday on top. A pattern on the same weekday usually points to one recurring kind of work.', 'Zadnjih 26 tjedana, jedan kvadrat po danu, ponedjeljak je gore. Uzorak na isti dan u tjednu obično upućuje na jednu vrstu posla koja se ponavlja.') + '</p>', 'limit-days'))
     lv = [('long_history_cost', L('Long history', 'Duga povijest')), ('helper_smaller_model_scenario', L('Helper agents, smaller-model scenario', 'Pomoćni agenti, scenarij s manjim modelom')), ('cold_restart_cost', L('Back after a break', 'Povratak nakon pauze'))]
     mxl = max((p.get(k) or 0 for p in P for k, _ in lv), default=1) or 1
     b.append(f"<h3>{L('Where use piles up, by person', 'Gdje se korištenje gomila, po osobi')}</h3><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f'<th>{E(h)}</th>' for _, h in lv) + f"<th class='r'>{L('Limit hits', 'Ograničenja')}</th></tr>" +
@@ -209,7 +265,7 @@ def main():
     if unp: b.append("<p class='note'>" + E(audit.unpriced_note(dict(unpriced_tokens=dict(unp.most_common())))) + '</p>')
     b.append("<p class='note' style='margin-top:40px'>" + L('Dollar figures estimate what the same use would cost at list prices; on a subscription they show volume, not what was paid. Reading-based figures come from one model pass over a shortened transcript of a sample of each person\'s sessions, mostly their costliest ones, so they are not a picture of all their work.',
                                                            'Iznosi u dolarima procjena su koliko bi isto korištenje stajalo po cjeniku; uz pretplatu pokazuju opseg, a ne plaćeni iznos. Brojke iz čitanja dolaze od jednog prolaza modela kroz skraćeni prijepis uzorka sesija svake osobe, većinom onih najskupljih, pa nisu slika cijelog njezina rada.') + "</p>")
-    out = os.path.abspath(os.path.expanduser(a.out)); os.makedirs(out, exist_ok=True); f = os.path.join(out, 'team.html')
+    os.makedirs(out, exist_ok=True); f = os.path.join(out, 'team.html')
     open(f, 'w', encoding='utf-8').write(page(title, ''.join(b))); print('team.html:', f)
     if lead: print(L('THE SHORT VERSION:', 'UKRATKO:'), ' '.join(lead))
     print(L('People', 'Osoba') + f': {n}. ' + L('To do first', 'Prvo napraviti') + ': ' + ('; '.join(f"{h} ({', '.join(who)})" for _, h, _, _, who, *_ in cards[:3]) or L('nothing stands out yet', 'zasad ništa ne odskače')) + '.')

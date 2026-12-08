@@ -32,7 +32,7 @@ def measure(raw, P):
     raw.sort(key=lambda r: (r['t0'], -len(r['calls']), r['id']))   # ties are forks: the fuller copy keeps the shared history
     seen_models = {norm_model(c[2]) for r in raw for c in r['calls']}
     smaller = {m: P.smaller(m, seen_models) for m in seen_models}
-    seen_c, seen_p, seen_l, out, limits = set(), set(), set(), [], []
+    seen_c, seen_p, seen_l, seen_s, out, limits = set(), set(), set(), set(), [], []
     for r in raw:
         for l in r['limits']:
             k = l[2] or (l[0], l[1])
@@ -54,7 +54,10 @@ def measure(raw, P):
                  start=calls[0][0], end=calls[-1][0], np=len(prompts), n_calls=len(calls), tools=r['tools'],
                  tool_results=r['tool_results'], tool_errors=r['tool_errors'], interrupts=r['interrupts'],
                  compactions=r['compactions'], cost=0.0, sub_cost=0.0, sub_down=0.0, review_cost=0.0, excess=0.0, cold=0.0, cold_n=0,
-                 byctx=C(), byday=C(), fam=C(), subfam=C(), effort=C(), unpriced=C(), maxctx=0, p_ctx=C(), p_days=C(), xday=C(), active_min=0.0)
+                 byctx=C(), byday=C(), fam=C(), subfam=C(), effort=C(), unpriced=C(), maxctx=0, p_ctx=C(), p_days=C(), xday=C(), active_min=0.0, s_days=C())
+        for x in r.get('stops') or []:               # times the person stopped the assistant mid-answer; a fork repeats its parent's
+            t = ts(x) if x else None
+            if t and x not in seen_s: seen_s.add(x); s['s_days'][t.date().isoformat()] += 1
         prev_main = None; prev = None; main_ctx = []
         for t, model, side, i, o, cr, c5, c1, effort, window in calls:
             c = P.cost(model, i, o, cr, c5, c1); name = model_name(model)
@@ -180,15 +183,39 @@ def builtin_insights(ids):
 
 
 # ---------- aggregate ----------
-def period(S, a, b):
-    """Log-based numbers for calls made on days in [a, b)."""
+def lday(t):
+    x = ts(t); return x.date().isoformat() if x else t[:10]
+
+def period(S, a, b, limits=(), V=None, M=None):
+    """Numbers for the days in [a, b): from the logs, and from the sessions read that started in those days."""
+    H = [s for s in S if not s['sched']]
     cost = sum(v for s in S for d, v in s['byday'].items() if a <= d < b)
-    pr = sum(v for s in S if not s['sched'] for (d, _), v in s['p_days'].items() if a <= d < b)
-    big = sum(v for s in S if not s['sched'] for (d, hi), v in s['p_days'].items() if a <= d < b and hi)
-    return dict(cost=round(cost), prompts=pr, prompts_long_share=round(100 * big / pr) if pr else 0)
+    pr = sum(v for s in H for (d, _), v in s['p_days'].items() if a <= d < b)
+    big = sum(v for s in H for (d, hi), v in s['p_days'].items() if a <= d < b and hi)
+    st = sum(v for s in H for d, v in s['s_days'].items() if a <= d < b)
+    lim = [lday(t) for t, _ in limits if a <= lday(t) < b]
+    P = dict(cost=round(cost), prompts=pr, prompts_long_share=round(100 * big / pr) if pr else 0,
+             sessions=sum(1 for s in H if a <= s['start'].date().isoformat() < b), stops=st, stops_per_100=round(100 * st / pr, 1) if pr else 0,
+             limit_hits=len(lim), limit_days=len(set(lim)),
+             by_tool={k: round(sum(v for s in S if s['src'] == k for d, v in s['byday'].items() if a <= d < b)) for k in sorted({s['src'] for s in S})})
+    R = [(s, V[s['id']]) for s in H if V and s['id'] in V and a <= s['start'].date().isoformat() < b]
+    if R:
+        vp = sum(((M or {}).get(s['id']) or {}).get('visible_prompts') or s['np'] for s, _ in R) or 1
+        P.update(sessions_read=len(R), corrections_per_100=round(100 * sum(v['corrections'] for _, v in R) / vp, 1),
+                 done=sum(v['outcome'] in ('finished', 'mostly finished') for _, v in R), split_sessions=sum(v['split'] is True for _, v in R))
+    return P
+
+def trend(S, limits, V, M, last, runs=()):
+    """Two stretches of time to compare. If the analysis was run at least a week ago, the split is that day: since then
+    against the same number of days before. Otherwise the last 30 days against the 30 before."""
+    end = dt.date.fromisoformat(last) + dt.timedelta(days=1); since = None; n = 30
+    old = sorted(r for r in runs if isinstance(r, str) and re.fullmatch(r'\d{4}-\d\d-\d\d', r) and 7 <= (end - dt.date.fromisoformat(r)).days <= 120)
+    if old: since = old[-1]; n = (end - dt.date.fromisoformat(since)).days
+    d = lambda k: (end - dt.timedelta(days=k)).isoformat()
+    return dict(since=since, days=n, before=period(S, d(2 * n), d(n), limits, V, M), after=period(S, d(n), d(0), limits, V, M))
 
 
-def aggregate(S, V, M, limits, P):
+def aggregate(S, V, M, limits, P, runs=()):
     C = collections.Counter
     H = [s for s in S if not s['sched']]
     tot = sum(s['cost'] for s in S); div = tot or 1e-9
@@ -207,9 +234,10 @@ def aggregate(S, V, M, limits, P):
              prices=dict(as_of=P.as_of, from_own_logs=sorted(m for m, h in P.how.items() if h != 'table')),
              long_history_cost=round(sum(s['excess'] for s in S)), cold_restart_cost=round(sum(s['cold'] for s in S)),
              cold_restarts=sum(s['cold_n'] for s in S), compactions=sum(s['compactions'] for s in S),
-             interrupts=sum(s['interrupts'] for s in S), tool_results=tr,
+             interrupts=sum(sum(s['s_days'].values()) for s in H), tool_results=tr,
              tool_error_rate=round(100 * sum(s['tool_errors'] for s in S) / tr, 1) if tr else None)
     A['long_history_share'] = round(100 * A['long_history_cost'] / div)
+    A['stops_per_100'] = round(100 * A['interrupts'] / A['prompts'], 1) if A['prompts'] else 0
     byctx = C(); pctx = C(); plong = 0
     for s in S: byctx.update(s['byctx'])
     for s in H:
@@ -234,7 +262,9 @@ def aggregate(S, V, M, limits, P):
                            by_month=dict(sorted(C(t[:7] for t, _ in limits).items())))
     end = dt.date.fromisoformat(A['last']) + dt.timedelta(days=1)
     d = lambda n: (end - dt.timedelta(days=n)).isoformat()
-    A['last_30_days'] = period(S, d(30), d(0)); A['previous_30_days'] = period(S, d(60), d(30))
+    A['last_30_days'] = period(S, d(30), d(0), limits, V, M); A['previous_30_days'] = period(S, d(60), d(30), limits, V, M)
+    A['trend'] = trend(S, limits, V, M, A['last'], runs)
+    A['limit_days'] = dict(sorted(C(lday(t) for t, _ in limits).items()))
     mon = lambda d: (dt.date.fromisoformat(d) - dt.timedelta(days=dt.date.fromisoformat(d).weekday())).isoformat()
     wk = collections.defaultdict(lambda: [0.0, 0])
     for s in S:
@@ -350,6 +380,7 @@ def signals(A):
         for k, c in sorted(r['assistant_fix_themes'].items(), key=lambda x: -x[1]):
             if k != 'other' and c >= 2 and c >= 0.1 * n: out['fix:' + k] = dict(group='assistant', score=c / n, a=c, b=n)
     if 'split' not in out and A['prompts_long_share'] > 25: out['split'] = dict(group='you', score=A['prompts_long_share'] / 100, a=None, b=None)
+    if (A.get('interrupts') or 0) >= 10 and (A.get('stops_per_100') or 0) >= 10: out['stops'] = dict(group='you', score=min(1, A['stops_per_100'] / 40), a=None, b=None)
     if A['helper_share'] > 25: out['helpers'] = dict(group='setup', score=A['helper_share'] / 100)
     if A['limit_hits']['total'] >= 3: out['limits'] = dict(group='setup', score=min(1, A['limit_hits']['days'] / 30))
     if A['tool_error_rate'] is not None and A['tool_error_rate'] > 8: out['tools'] = dict(group='setup', score=A['tool_error_rate'] / 100)
@@ -389,6 +420,11 @@ def advice(A):
                      do=L('When you move to an unrelated goal, ask for a handover note (decisions made, files that matter, checks done, open questions, next step) and open a new session with it.',
                           'Kad prelazite na nepovezan cilj, zatražite bilješku za nastavak (donesene odluke, važne datoteke, napravljene provjere, otvorena pitanja, sljedeći korak) i s njom otvorite novu sesiju.'),
                      check=L('A smaller share of prompts typed into very long sessions in the next report.', 'Manji udio poruka upisanih u vrlo duge sesije u idućem izvještaju.'))
+        elif k == 'stops':
+            d.update(title=L('Ask for a short plan first, so you do not have to stop it midway', 'Prvo zatražite kratak plan, da ga ne morate zaustavljati usred posla'),
+                     why=L(f"You stopped the assistant mid-answer {nf(A['interrupts'])} times, {nf(A['stops_per_100'])} per 100 prompts. That usually means it set off in a direction you did not want.", f"Asistenta ste usred odgovora zaustavili {nf(A['interrupts'])} puta, {nf(A['stops_per_100'])} na 100 poruka. To obično znači da je krenuo u smjeru koji niste htjeli."),
+                     do=L('Before a larger task write: "first tell me in three lines what you will do, then wait". Correct the plan, then let it run.', 'Prije većeg zadatka napišite: „prvo mi u tri retka reci što ćeš napraviti, pa pričekaj”. Ispravite plan, pa ga pustite da radi.'),
+                     check=L('Fewer stops per 100 prompts in the next report.', 'Manje zaustavljanja na 100 poruka u idućem izvještaju.'))
         elif k == 'rules':
             d.update(title=L('Save the instructions you keep repeating', 'Spremite upute koje ponavljate'),
                      why=L(f"In {of(s['a'], s['b'])} sessions read you had to give the same instruction more than once.", f"U {of(s['a'], s['b'])} pročitanih sesija istu ste uputu morali dati više puta."),
@@ -461,6 +497,112 @@ def coverage(A):
     if len(bt) > 1: t += L(' Of the sessions read: ', ' Od pročitanih: ') + ', '.join(f"{dict(claude='Claude Code', codex='Codex')[k]} {nf(v.get('read', 0))}" for k, v in bt.items()) + '.'
     if r['middle_omitted']: t += L(f" In {nf(r['middle_omitted'])} very long sessions the middle was left out.", f" U {nf(r['middle_omitted'])} vrlo dugih sesija sredina je izostavljena.")
     return t
+
+
+# ---------- is it getting better; is the plan used ----------
+PLANS = {}
+
+def load_plans(paths):
+    """Monthly plan prices from prices.json (the output folder's own copy first)."""
+    global PLANS
+    for p in paths:
+        try: j = json.load(open(p, encoding='utf-8')).get('plans')
+        except Exception: continue
+        if isinstance(j, dict): PLANS = j; return
+
+def trend_rows(t):
+    """Rows for the before/after table: (key, label, before, after, verdict). verdict is 'better', 'worse', 'same',
+    or None for numbers that are neither good nor bad (how much was used)."""
+    if not t: return []
+    b, a = t.get('before') or {}, t.get('after') or {}
+    if not b.get('prompts') or not a.get('prompts'): return []
+    rows = []
+    def add(key, label, fmt, better, small, x=None, y=None):
+        x = b.get(key) if x is None else x; y = a.get(key) if y is None else y
+        if x is None or y is None: return
+        v = None
+        if better: v = 'same' if abs(y - x) < small or abs(y - x) < 0.1 * max(abs(x), abs(y)) else ('better' if (y - x) * better > 0 else 'worse')
+        rows.append((key, label, fmt(x), fmt(y), v))
+    add('prompts', L('Your prompts', 'Vaše poruke'), nf, 0, 0)
+    add('cost', L('Estimated value of use', 'Procijenjena vrijednost korištenja'), money, 0, 0)
+    add('prompts_long_share', L('Prompts typed into a very long session', 'Poruke upisane u vrlo dugu sesiju'), pc, -1, 3)
+    add('stops_per_100', L('Times the assistant was stopped mid-answer, per 100 prompts', 'Zaustavljanja asistenta usred odgovora, na 100 poruka'), nf, -1, 1)
+    add('limit_hits', L('Usage limit hits', 'Nailasci na ograničenje'), nf, -1, 1)
+    nb, na = b.get('sessions_read') or 0, a.get('sessions_read') or 0
+    if nb >= 3 and na >= 3:
+        rd = L(f' (sessions read: {nb} and {na})', f' (pročitanih sesija: {nb} i {na})')
+        add('corrections_per_100', L('Corrections of the assistant per 100 prompts', 'Ispravci asistenta na 100 poruka') + rd, nf, -1, 0.5)
+        add('done_share', L('Sessions that ended finished or mostly finished', 'Sesije koje su završile dovršeno ili uglavnom dovršeno') + rd, pc, 1, 5, round(100 * b['done'] / nb), round(100 * a['done'] / na))
+    return rows
+
+def verdict_html(v):
+    if not v: return ''
+    return f"<span class='dl {v}'>{dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))[v]}</span>"
+
+def trend_heads(t):
+    if t.get('since'): return L(f"The {t['days']} days before", f"{t['days']} dana prije"), L(f"Since the last report ({date(t['since'])})", f"Od prošlog izvještaja ({date(t['since'])})")
+    return L('The 30 days before', '30 dana prije'), L('Last 30 days', 'Zadnjih 30 dana')
+
+def trend_block(A):
+    t = A.get('trend'); rows = trend_rows(t)
+    if not rows: return ''
+    hb, ha = trend_heads(t)
+    sub = (L('From the day of your last report until now, against the same number of days before it.', 'Od dana prošlog izvještaja do danas, u usporedbi s jednako dugim razdobljem prije njega.') if t.get('since') else
+           L('Run the analysis again in two or three weeks: this table will then compare the time since today with the time before, so you see whether the changes helped.', 'Pokrenite analizu ponovno za dva do tri tjedna: tablica će tada usporediti razdoblje od danas s razdobljem prije, pa ćete vidjeti jesu li promjene pomogle.'))
+    return viz.fig(f"<h2>{L('Is it getting better', 'Ide li nabolje')}</h2><p class='h2sub'>{sub}</p><div class='wrap'><table><tr><th></th><th class='r'>{E(hb)}</th><th class='r'>{E(ha)}</th><th></th></tr>" +
+                   ''.join(f"<tr><td>{E(l)}</td><td class='r'>{E(x)}</td><td class='r'>{E(y)}</td><td>{verdict_html(v)}</td></tr>" for _, l, x, y, v in rows) + '</table></div>', 'before-after')
+
+WEEKDAYS = dict(en=['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], hr=['ponedjeljak', 'utorak', 'srijeda', 'četvrtak', 'petak', 'subota', 'nedjelja'])
+
+def calendar_of(days, end, weeks=26, cell=13):
+    wd = [x[0].upper() if i % 2 == 0 and i < 5 else '' for i, x in enumerate(WEEKDAYS[LANG])]
+    return viz.calendar(days, end, weeks, month, wd, L('limit hits', 'nailazaka na ograničenje'), cell)
+
+def limit_calendar(A):
+    days = A.get('limit_days') or {}
+    if not days: return ''
+    wk = collections.Counter()
+    for d, n in days.items(): wk[dt.date.fromisoformat(d).weekday()] += n
+    tot = sum(wk.values()); k, c = wk.most_common(1)[0]
+    note = L(f" Most often on a {WEEKDAYS['en'][k]}: {of(c, tot)}.", f" Najčešće: {WEEKDAYS['hr'][k]} ({of(c, tot)}).") if tot >= 4 and c >= 0.35 * tot else ''
+    return viz.fig(f"<h3>{L('Days on which you hit a usage limit', 'Dani u kojima ste naišli na ograničenje')}</h3>" + calendar_of(days, A['last']) +
+                   "<p class='note'>" + L('Last 26 weeks, one square per day; the darker, the more hits that day.', 'Zadnjih 26 tjedana, jedan kvadrat po danu; što je tamniji, to je tog dana bilo više nailazaka.') + note + '</p>', 'limit-days')
+
+def plan_lines(A):
+    """Per tool: what the last 30 days of use would cost at list prices, set against what a plan costs.
+    plan is the person's own if they said it; otherwise the listed plans are used as a yardstick."""
+    q = A.get('last_30_days') or {}; bt = q.get('by_tool') or {}; known = A.get('plan_usd') or {}; out = []
+    unp = {'claude' if re.search(r'claude|opus|sonnet|haiku|fable|mythos', str(m), re.I) else 'codex' for m in (A.get('unpriced_tokens') or {})}
+    for k, nm in (('claude', 'Claude Code'), ('codex', 'Codex')):
+        v = bt.get(k)
+        if v is None: continue
+        ref = sorted({x['usd'] for x in PLANS.get(k) or [] if isinstance(x, dict) and isinstance(x.get('usd'), (int, float)) and x['usd'] > 0})
+        plan = known.get(k)
+        if not plan and not ref: continue
+        if plan:
+            x = v / plan; times = nf(round(x, 1)) if x < 10 else nf(round(x))
+            ph = L(f'{money(v)}, {times} times the price of the {money(plan)} plan', f'{money(v)}, {times} puta cijena plana od {money(plan)}'); low = v < plan
+        else:
+            lo = max([r for r in ref if r <= v], default=None); hi = min([r for r in ref if r > v], default=None); low = lo is None
+            ph = (L(f'{money(v)}, less than the cheapest plan costs ({money(hi)} a month)', f'{money(v)}, manje od cijene najjeftinijeg plana ({money(hi)} mjesečno)') if lo is None else
+                  L(f'{money(v)}, more than the largest plan costs ({money(lo)} a month)', f'{money(v)}, više od cijene najvećeg plana ({money(lo)} mjesečno)') if hi is None else
+                  L(f'{money(v)}, between the plans at {money(lo)} and {money(hi)} a month', f'{money(v)}, između planova od {money(lo)} i {money(hi)} mjesečno'))
+        if k in unp: low = False; ph += L(' (part of the use is on models with no known price and is not counted)', ' (dio korištenja je na modelima bez poznate cijene i nije ubrojen)')
+        out.append(dict(tool=k, name=nm, value=v, plan=plan, low=low, phrase=ph, unpriced=k in unp))
+    return out, q.get('limit_hits') or 0
+
+def plan_block(A):
+    lines, hits = plan_lines(A)
+    if not lines: return ''
+    h = f"<h3>{L('Are you using what you pay for', 'Koristite li ono što plaćate')}</h3><p class='note'>" + L('Your use in the last 30 days, at list prices, against what a monthly plan costs.', 'Vaše korištenje u zadnjih 30 dana, po cjeniku, u odnosu na cijenu mjesečnog plana.') + '</p>'
+    h += viz.bars([(x['name'], x['value']) for x in lines], money) + '<ul>' + ''.join(f"<li>{E(x['name'])}: {E(x['phrase'])}.</li>" for x in lines) + '</ul>'
+    say = []
+    for x in lines:
+        if x['low']: say.append(L(f"{x['name']}: at list prices this use would cost less than the plan. If next month looks the same, a smaller plan is enough.", f"{x['name']}: po cjeniku bi ovo korištenje stajalo manje od plana. Ako idući mjesec bude isto, dovoljan je manji plan."))
+    if any(not x['low'] and not x['unpriced'] for x in lines): say.append(L('The plan pays off: the same use at list prices would cost more than it does.', 'Plan se isplati: isto bi korištenje po cjeniku stajalo više od njega.'))
+    if hits >= 3: say.append(L(f"You hit a usage limit {hits} times in these 30 days. Change the habits above first (very long sessions, helper agents); if the limits keep coming, a larger plan makes sense.", f"U ovih 30 dana na ograničenje ste naišli {hits} puta. Prvo promijenite navike navedene iznad (vrlo duge sesije, pomoćni agenti); ako ograničenja i dalje dolaze, veći plan ima smisla."))
+    if not A.get('plan_usd'): say.append(L('Which plan you have is not in the logs. Tell the assistant what you pay a month and the comparison will use your own plan.', 'U zapisima ne piše koji plan imate. Recite asistentu koliko plaćate mjesečno pa će usporedba koristiti vaš plan.'))
+    return viz.fig(h + ''.join(f"<p>{E(x)}</p>" for x in say), 'plan')
 
 
 # ---------- html ----------
@@ -636,7 +778,7 @@ def report(A, R, S, steps=(), I=None):
                                 "Privatni izvještaj: sadrži naslove sesija i savjete izvedene iz vaših razgovora. Voditelju tima namijenjena je datoteka <b>" + SHARE + "</b>.") + "</p>"]
     # ----- at a glance
     if I and I['summary']: b.append(f"<p class='lead'>{E(I['summary'])}</p>")
-    b.append(score_cards(A) + (outcome_legend(r['outcome']) if r else '') + f"<p class='note'>{E(coverage(A))} " +
+    b.append(viz.fig(score_cards(A) + (outcome_legend(r['outcome']) if r else ''), 'overview', False) + f"<p class='note'>{E(coverage(A))} " +
              L('Dollar figures estimate what the same use would cost at list prices; on a subscription they show how much you used, not a bill.', 'Iznosi u dolarima procjena su koliko bi isto korištenje stajalo po cjeniku; uz pretplatu pokazuju koliko ste koristili, a ne račun.') + '</p>')
     # ----- what to change
     setup = [a for a in adv if a['group'] == 'setup']; asst = [a for a in adv if a['group'] == 'assistant']
@@ -656,14 +798,14 @@ def report(A, R, S, steps=(), I=None):
                      ("<p class='chk'>" + L('How you will know it worked: ', 'Kako ćete znati da je pomoglo: ') + E(a['check']) + '</p>' if a.get('check') else '') + '</div>')
         if not top: b.append(f"<p>{L('The evidence does not support a recommendation yet.', 'Iz dostupnih podataka zasad ne proizlazi nijedna preporuka.')}</p>")
         setup = [a for a in setup if a not in top]
+    b.append(trend_block(A))
     # ----- where the use goes
-    b.append(f"<h2>{L('Where the use goes', 'Na što odlazi korištenje')}</h2><p class='h2sub'>" +
-             L(f"{money(A['cost'])} at list prices across {nf(A['sessions'])} sessions. {pc(A['top10_share'])} of it sits in the 10 largest.", f"{money(A['cost'])} po cjeniku kroz {nf(A['sessions'])} sesija. Od toga je {pc(A['top10_share'])} u 10 najvećih.") + '</p>')
-    b.append(session_map(A, R, S))
+    b.append(viz.fig(f"<h2>{L('Where the use goes', 'Na što odlazi korištenje')}</h2><p class='h2sub'>" +
+             L(f"{money(A['cost'])} at list prices across {nf(A['sessions'])} sessions. {pc(A['top10_share'])} of it sits in the 10 largest.", f"{money(A['cost'])} po cjeniku kroz {nf(A['sessions'])} sesija. Od toga je {pc(A['top10_share'])} u 10 najvećih.") + '</p>' + session_map(A, R, S), 'sessions'))
     wk = A['weekly']
     if len(wk) >= 4:
-        b.append(f"<h3>{L('Week by week', 'Tjedan po tjedan')}</h3>" + viz.weekbars([(w['week'], w['cost']) for w in wk], money, A['limit_weeks'], L('limit hits', 'nailazaka na ograničenje'), month) +
-                 ("<p class='note'>" + L('Red dots: weeks in which you hit a usage limit, with how many times.', 'Crvene točke: tjedni u kojima ste naišli na ograničenje, s brojem nailazaka.') + '</p>' if A['limit_weeks'] else ''))
+        b.append(viz.fig(f"<h3>{L('Week by week', 'Tjedan po tjedan')}</h3>" + viz.weekbars([(w['week'], w['cost']) for w in wk], money, A['limit_weeks'], L('limit hits', 'nailazaka na ograničenje'), month) +
+                 ("<p class='note'>" + L('Red dots: weeks in which you hit a usage limit, with how many times.', 'Crvene točke: tjedni u kojima ste naišli na ograničenje, s brojem nailazaka.') + '</p>' if A['limit_weeks'] else ''), 'weeks') + limit_calendar(A))
     big = sum(A['cost_by_context'][k] for k in CTXB[3:]); cls = ['', '', '', 'user', 'user']
     left = (f"<h3>{L('The fuller the session, the more each message costs', 'Što je sesija punija, to svaka poruka više košta')}</h3>" + viz.bars([(k, A['cost_by_context'][k], c) for k, c in zip(CTXB, cls)], money) +
             "<p class='note'>" + L(f"Use by how much history the session already held (tokens). {pc(round(100 * big / max(1, A['cost'])))} was spent above 300 thousand.", f"Korištenje prema tome koliko je povijesti sesija već imala (tokeni). Iznad 300 tisuća potrošeno je {pc(round(100 * big / max(1, A['cost'])))}.") + '</p>')
@@ -671,7 +813,7 @@ def report(A, R, S, steps=(), I=None):
     right = f"<h3>{L('By model', 'Po modelu')}</h3>" + viz.stack(mparts, money)
     if A['helper_cost']:
         right += f"<h3>{L('Main conversation and helper agents', 'Glavni razgovor i pomoćni agenti')}</h3>" + viz.stack([(L('main conversation', 'glavni razgovor'), A['cost'] - A['helper_cost'], 's1'), (L('helper agents', 'pomoćni agenti'), A['helper_cost'], 's2')], money)
-    b.append(f"<div class='two'><div>{left}</div><div>{right}</div></div>")
+    b.append(f"<div class='two'><div>{viz.fig(left, 'context')}</div><div>{viz.fig(right, 'models')}</div></div>" + plan_block(A))
     if unpriced_note(A): b.append(f"<p class='note'>{E(unpriced_note(A))}</p>")
     if setup:
         b.append(f"<h3>{L('What to do about it', 'Što s tim')}</h3>")
@@ -694,12 +836,13 @@ def report(A, R, S, steps=(), I=None):
             lab = dict(CORR)
             b.append("<p class='h2sub'>" + L(f"In the sessions read you corrected the assistant {nf(r['corrections'])} times. Correcting is part of working carefully; what matters is which corrections keep coming back.",
                                               f"U pročitanim sesijama ispravili ste asistenta {nf(r['corrections'])} puta. Ispravljanje je dio pažljivog rada; važno je koji se ispravci stalno vraćaju.") + "</p>" +
-                     viz.bars([(tl(lab[k]), v, 'user' if k in USER_SIDE else ('mut' if k == 'other' else '')) for k, v in sorted(r['corrections_by_cause'].items(), key=lambda x: -x[1])], nf) +
+                     viz.fig(viz.bars([(tl(lab[k]), v, 'user' if k in USER_SIDE else ('mut' if k == 'other' else '')) for k, v in sorted(r['corrections_by_cause'].items(), key=lambda x: -x[1])], nf), 'corrections', False) +
                      "<p class='note'>" + L('Two readers of the same session agree on roughly how many corrections there were, less often on their cause. Read this as the rough order, not as exact counts.', 'Dva čitača iste sesije slažu se otprilike oko broja ispravaka, a rjeđe oko uzroka. Čitajte ovo kao približan poredak, a ne kao točne brojke.') + '</p>')
+        if A['interrupts']: b.append("<p class='note'>" + L(f"You stopped the assistant mid-answer {nf(A['interrupts'])} times ({nf(A['stops_per_100'])} per 100 prompts). This counts pressing stop and refusing an action it wanted to take.", f"Asistenta ste usred odgovora zaustavili {nf(A['interrupts'])} puta ({nf(A['stops_per_100'])} na 100 poruka). Broji se i prekid odgovora i odbijanje radnje koju je htio napraviti.") + '</p>')
         if asst: b.append(f"<h3>{L('The main thing it should have done differently, by session', 'Glavna stvar koju je trebao napraviti drugačije, po sesiji')}</h3>" +
                           viz.bars([(a['title'], signals(A)[a['key']]['a']) for a in asst], lambda v: of(v, r['sessions_read'])))
     if r and kinds_table(r['work_mix']):
-        b.append(f"<h2>{L('Where it goes well and where it does not', 'Gdje ide dobro, a gdje ne')}</h2><p class='h2sub'>{L('By kind of work, in the sessions read.', 'Po vrsti posla, u pročitanim sesijama.')}</p>" + kinds_table(r['work_mix']))
+        b.append(viz.fig(f"<h2>{L('Where it goes well and where it does not', 'Gdje ide dobro, a gdje ne')}</h2><p class='h2sub'>{L('By kind of work, in the sessions read.', 'Po vrsti posla, u pročitanim sesijama.')}</p>" + kinds_table(r['work_mix']), 'kinds'))
     # ----- the rest, folded
     d = []
     if r:
@@ -724,13 +867,7 @@ def report(A, R, S, steps=(), I=None):
     if len(A['effort_cost']) > 1: d.append(f"<h3>{L('Codex: by reasoning effort', 'Codex: po razini razmišljanja')}</h3>" + bars(list(A['effort_cost'].items()), money))
     if A['helper_cost']: d.append("<h3>" + L('Helper agents by model', 'Pomoćni agenti po modelu') + "</h3>" + bars(list(A['helper_model_cost'].items()), money))
     if A['review_cost']: d.append("<p class='note'>" + L(f"Codex's automatic safety reviews of its own actions: about {money(A['review_cost'])}.", f"Automatske sigurnosne provjere kojima Codex pregledava vlastite radnje: oko {money(A['review_cost'])}.") + "</p>")
-    p, q = A['previous_30_days'], A['last_30_days']
-    if p['prompts'] and q['prompts']:
-        row = lambda lab, k, f: f"<tr><td>{lab}</td><td class='r'>{f(p[k])}</td><td class='r'>{f(q[k])}</td></tr>"
-        d.append(f"<h3>{L('Last 30 days against the 30 before', 'Zadnjih 30 dana u odnosu na 30 dana prije')}</h3><div class='wrap'><table><tr><th></th><th class='r'>{L('Before', 'Prije')}</th><th class='r'>{L('Last 30 days', 'Zadnjih 30 dana')}</th></tr>" +
-                 row(L('Estimated value of use', 'Procijenjena vrijednost korištenja'), 'cost', money) + row(L('Your prompts', 'Vaše poruke'), 'prompts', nf) +
-                 row(L('Prompts typed into a very long session', 'Poruke upisane u vrlo dugu sesiju'), 'prompts_long_share', pc) + '</table></div>')
-    b.append(f"<h2>{L('More numbers', 'Još brojki')}</h2><details><summary>{L('Limits, tools, helper agents, last 30 days', 'Ograničenja, alati, pomoćni agenti, zadnjih 30 dana')}</summary>" + ''.join(d) + '</details>')
+    b.append(f"<h2>{L('More numbers', 'Još brojki')}</h2><details><summary>{L('Limits, tools, helper agents', 'Ograničenja, alati, pomoćni agenti')}</summary>" + ''.join(d) + '</details>')
     V = {s['id']: v for s, v in R}
     rows = []
     for s in sorted([s for s in S if not s['sched']], key=lambda s: -s['cost'])[:20]:
@@ -756,7 +893,7 @@ def shareable(A):
     B = dict(tool=A['tool'] if A['tool'] in ('claude-code', 'codex', 'both') else None, version=VERSION, generated=A['generated'],
              id=A.get('id'), name=A.get('name'), first=day(A['first']), last=day(A['last']))
     for k in ('sessions', 'automated_runs', 'prompts', 'model_calls', 'cost', 'long_history_cost', 'long_history_share', 'cold_restart_cost', 'cold_restarts',
-              'compactions', 'interrupts', 'tool_results', 'tool_error_rate', 'prompts_long_share', 'top10_share', 'helper_cost', 'helper_share',
+              'compactions', 'interrupts', 'stops_per_100', 'tool_results', 'tool_error_rate', 'prompts_long_share', 'top10_share', 'helper_cost', 'helper_share',
               'helper_smaller_model_scenario', 'review_cost'): B[k] = num(A.get(k))
     B['by_tool'] = {k: nums(v, ('sessions', 'prompts', 'cost', 'read')) for k, v in A['by_tool'].items() if k in ('claude', 'codex')}
     B['unpriced_tokens'] = nums(A['unpriced_tokens']); B['model_cost'] = nums(A['model_cost']); B['helper_model_cost'] = nums(A['helper_model_cost'])
@@ -766,7 +903,12 @@ def shareable(A):
     Lh = A['limit_hits']
     B['limit_hits'] = dict(total=num(Lh['total']), days=num(Lh['days']), by_kind=nums(Lh['by_kind'], [k for k in TR if 'imit' in k or 'credits' in k]),
                            by_month={k: v for k, v in Lh['by_month'].items() if re.fullmatch(r'\d{4}-\d\d', k) and num(v) is not None})
-    for k in ('last_30_days', 'previous_30_days'): B[k] = nums(A[k], ('cost', 'prompts', 'prompts_long_share'))
+    PK = ('cost', 'prompts', 'prompts_long_share', 'sessions', 'stops', 'stops_per_100', 'limit_hits', 'limit_days', 'sessions_read', 'corrections_per_100', 'done', 'split_sessions')
+    per = lambda x: dict(nums(x, PK), by_tool=nums(x.get('by_tool'), ('claude', 'codex')))
+    for k in ('last_30_days', 'previous_30_days'): B[k] = per(A[k])
+    t = A['trend']; B['trend'] = dict(since=day(t['since']), days=num(t['days']), before=per(t['before']), after=per(t['after']))
+    B['limit_days'] = {k: v for k, v in A['limit_days'].items() if day(k) and num(v) is not None}
+    B['plan_usd'] = nums(A.get('plan_usd'), ('claude', 'codex'))
     B['weekly'] = [dict(week=x['week'], cost=x['cost'], prompts=x['prompts']) for x in A['weekly'] if day(x['week'])][-80:]
     B['limit_weeks'] = {k: v for k, v in A['limit_weeks'].items() if day(k) and num(v) is not None}
     r = A.get('reading'); B['reading'] = None
@@ -867,6 +1009,7 @@ def main():
     ap.add_argument('--prepare', type=int, default=0, help='write shortened transcripts of N unread sessions: two thirds the costliest, one third at random')
     ap.add_argument('--days', type=int, default=0, help='only sessions started in the last N days')
     ap.add_argument('--name', default='', help='name to put on the shared file (default: the name this computer knows); the file always carries a name')
+    ap.add_argument('--plan', default='', help='what the person pays a month, in US dollars, for example "claude=200,codex=20"; remembered for later runs')
     ap.add_argument('--source', default='auto', choices=['auto', 'claude', 'codex'], help='which logs to read (default: whatever is on this computer)')
     ap.add_argument('--lang', default='hr', choices=['hr', 'en'], help='language of the report (default Croatian)')
     a = ap.parse_args(); LANG = a.lang
@@ -884,6 +1027,8 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     P = logs.Pricer([os.path.join(out, 'prices.json'), os.path.join(here, '..', 'references', 'prices.json')], [x for r in raw for x in r['cost_rows']])
     raw = logs.codex_attach(raw)
+    load_plans([os.path.join(out, 'prices.json'), os.path.join(here, '..', 'references', 'prices.json')])
+    viz.PNG_FAIL = L(viz.PNG_FAIL, 'Ovaj preglednik nije uspio spremiti sliku. Napravite snimku zaslona.')
     S, limits = measure(raw, P)
     if a.days:
         cut = dt.datetime.now().astimezone() - dt.timedelta(days=a.days)
@@ -914,7 +1059,15 @@ def main():
             print(json.dumps(dict(transcript=os.path.join(work, s['id'] + '.txt'), verdict=v, chars=len(txt))))
         print(f'PREPARED {len(top) + len(rest)} sessions ({len(top)} costliest, {len(rest)} at random), about {max(1, round(tot/3500)):,}k tokens to read. Already read: {len(V)}.')
         return
-    A, R = aggregate(S, V, M, limits, P)
+    rf = os.path.join(mdir, 'runs.json'); pf = os.path.join(out, 'plan.json')
+    try: runs = [x for x in json.load(open(rf)) if isinstance(x, str)]
+    except Exception: runs = []
+    try: plan = {k: v for k, v in json.load(open(pf)).items() if k in ('claude', 'codex') and isinstance(v, (int, float)) and v > 0}
+    except Exception: plan = {}
+    for x in re.findall(r'(claude|codex)\s*=\s*\$?(\d+(?:\.\d+)?)', a.plan.lower()): plan[x[0]] = float(x[1]) if '.' in x[1] else int(x[1])
+    if a.plan: json.dump(plan, open(pf, 'w'))
+    A, R = aggregate(S, V, M, limits, P, runs)
+    A['plan_usd'] = plan
     code = share_code(out); name = share_identity(out, a.name)
     SHARE = f"ai-usage-summary-{slug(name)}-{code}.json" if name else L('(not made yet: your name is needed)', '(još nije napravljena: treba vaše ime)'); A['id'] = code; A['name'] = name
     for f in os.listdir(out):                      # an older file under another name would only confuse
@@ -926,6 +1079,8 @@ def main():
         I, iwhy = load_insights(os.path.join(out, 'insights.json'), R)
         if iwhy: write_digest(os.path.join(mdir, 'digest.json'), A, R)
     open(os.path.join(out, 'report.html'), 'w', encoding='utf-8').write(report(A, R, S, steps, I))
+    today = dt.date.today().isoformat()
+    if today not in runs: json.dump(sorted(runs + [today])[-60:], open(rf, 'w'))
     shutil.rmtree(work, ignore_errors=True)
     r = A['reading']
     print(L('Sessions', 'Sesija') + f": {nf(A['sessions'])}; " + L('your prompts', 'vaših poruka') + f": {nf(A['prompts'])}; {date(A['first'])} - {date(A['last'])}; " +
@@ -947,6 +1102,15 @@ def main():
         if I['dropped']: print(f"NOTE: {I['dropped']} items in insights.json were left out because they did not name at least two sessions that were read.")
     else:
         print(L('THREE THINGS FOR NEXT WEEK:', 'TRI STVARI ZA IDUĆI TJEDAN:')); [print(f" {i}. {x['title']}: {x['why']} -> {x['do']}") for i, x in enumerate(next_week(adv), 1)]
+    tr = trend_rows(A['trend'])
+    if tr:
+        hb, ha = trend_heads(A['trend']); print(L('IS IT GETTING BETTER', 'IDE LI NABOLJE') + f' ({hb} -> {ha}):')
+        for _, l, x, y, v in tr: print(f" - {l}: {x} -> {y}" + (f" ({dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))[v]})" if v else ''))
+        if not A['trend'].get('since'): print('   (First comparison is the last 30 days against the 30 before. Run again in two or three weeks to compare against today.)')
+    pl, ph = plan_lines(A)
+    if pl:
+        print(L('USE IN THE LAST 30 DAYS AGAINST PLAN PRICES:', 'KORIŠTENJE U ZADNJIH 30 DANA U ODNOSU NA CIJENE PLANOVA:')); [print(f" - {x['name']}: {x['phrase']}") for x in pl]
+        if not plan: print('PLAN: which plan the person pays for is not in the logs. If they tell you, run again with --plan "claude=<usd a month>,codex=<usd a month>" (only the tools they pay for).')
     if iwhy: print(f"INSIGHTS: {iwhy}. Read {os.path.join(mdir, 'digest.json')}, write {os.path.join(out, 'insights.json')} as references/insights-brief.md says, then run this command again. Until then the report shows general advice only.")
     if unreadable: print(f'NOTE: {unreadable} log files could not be read and are left out; tell the person.')
     if zskip: print(f'NOTE: {zskip} older Codex sessions are stored compressed and could not be read on this computer (needs Python 3.14 or newer, or the zstd program). They are left out; tell the person.')
