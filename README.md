@@ -19,6 +19,7 @@ You ask your assistant "how am I doing with Claude?" (or Codex). It reads the se
 - What already works and is worth keeping.
 - Where the use goes: the largest sessions, week by week, by model, main conversation against helper agents, and how much is spent re-reading long history.
 - Why you correct the assistant, by cause, how often you stop it mid-answer, and how different kinds of work end.
+- Month by month: one small chart per measure across every month in your logs, with the last two complete months compared.
 - Is it getting better: the time since your last report against the same stretch before it, so you see whether the changes helped.
 - Usage limits as a calendar, one square per day, so a habit like "every Thursday" shows.
 - Are you using what you pay for: your last 30 days at list prices against what a plan costs.
@@ -27,7 +28,7 @@ You ask your assistant "how am I doing with Claude?" (or Codex). It reads the se
 **For a team lead**
 
 - Each person gets one small file to send: counts and fixed categories only. No session titles, no messages, no file names.
-- The lead combines those files into one page: every person by name, how their sessions end, where each one needs help, the one next step for each person, who moved since their last report, what to practise first as a team, shared instructions worth adding for everyone, and whether each person's plan fits their use.
+- The lead combines those files into one page: every person by name, how their sessions end, where each one needs help, the one next step for each person, each person month by month, who moved since their last report, what to practise first as a team, shared instructions worth adding for everyone, and whether each person's plan fits their use.
 
 ## Install
 

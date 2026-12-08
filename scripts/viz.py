@@ -218,6 +218,21 @@ def spark(vals, W=110, H=22):
         f"<rect x='{i * bw:.1f}' y='{H - max(1, H * v / mx):.1f}' width='{max(1, bw - 1):.1f}' height='{max(1, H * v / mx):.1f}' fill='var(--bar)'/>" for i, v in enumerate(vals)) + '</svg>'
 
 
+def monthbars(vals, tips, hi=None, fade=(), labels=None, W=230, H=64):
+    """One bar per month. vals may hold None (no data: a short tick). hi: index of the bar to show in full colour;
+    fade: indexes drawn pale (months that are not complete). labels: (first, last) texts under the axis."""
+    nums = [v for v in vals if v is not None]
+    if not nums: return ''
+    mx = max(nums) or 1; n = len(vals); B = 14 if labels else 0; ph = H - B - 2; bw = W / n; g = []
+    for i, v in enumerate(vals):
+        x = i * bw
+        if v is None: g.append(f"<g><title>{E(tips[i])}</title><rect x='{x + bw * 0.35:.1f}' y='{ph}' width='{bw * 0.3:.1f}' height='2' fill='var(--off)'/></g>"); continue
+        h = max(2, ph * v / mx); op = 1 if i == hi else 0.2 if i in fade else 0.45
+        g.append(f"<g><title>{E(tips[i])}</title><rect x='{x:.1f}' y='0' width='{bw:.1f}' height='{H}' fill='transparent'/><rect x='{x + 1:.1f}' y='{ph + 2 - h:.1f}' width='{max(1, bw - 2):.1f}' height='{h:.1f}' rx='2' fill='var(--bar)' fill-opacity='{op}'/></g>")
+    if labels: g.append(f"<text x='0' y='{H - 2}' style='font-size:10px'>{E(labels[0])}</text><text x='{W}' y='{H - 2}' text-anchor='end' style='font-size:10px'>{E(labels[1])}</text>")
+    return f"<svg viewBox='0 0 {W} {H}' role='img' style='width:100%;max-width:{W}px'>{''.join(g)}</svg>"
+
+
 def heat_cell(share, text, flag=False, cap=0.6):
     """A table cell shaded by share (0 to 1); None is an empty cell."""
     if share is None: return "<td class='heat' style='color:var(--mut)'>·</td>"

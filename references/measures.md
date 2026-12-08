@@ -54,6 +54,10 @@ The table by kind of work shows, per kind: sessions read, how many ended finishe
 
 `trend` compares two stretches of time. The script notes the date of every run in `meta/runs.json`. When an earlier run is at least 7 days old (and at most 120), the split is that day: the days since then against the same number of days before. Otherwise it is the last 30 days against the 30 before. From the logs: prompts, estimated value, share of prompts typed into a very long session, stops per 100 prompts, limit hits. From reading, only when at least three sessions that started in each stretch were read: corrections per 100 prompts and the share that ended finished or mostly finished. A number is called better or worse only when it moved by at least a tenth and by a minimum amount (3 points for shares, 1 per 100 prompts, 1 limit hit, 5 points for finished); otherwise "about the same". Amount of use is shown without a verdict.
 
+## Month by month
+
+`monthly` holds the same numbers for every calendar month in the logs. The first and the current month are usually incomplete and are marked so; the comparison is between the last two complete months that have a value. Reading-based numbers (corrections per 100 prompts, share finished) are given for a month only when at least three sessions that started in it were read, so a first run with 15 sessions read usually shows them for one or two months. Reading more sessions fills in more months. Better, worse or about the same is decided as in the before-and-after table.
+
 ## Stops
 
 A stop is the person interrupting the assistant mid-answer or refusing an action it wanted to take (Claude Code: a "[Request interrupted" entry; Codex: a `turn_aborted` event). Counted in the person's own sessions, once per event even when a session was forked. At 10 or more stops and 10 or more per 100 prompts the report suggests asking for a short plan first.

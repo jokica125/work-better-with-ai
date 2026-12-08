@@ -158,6 +158,22 @@ def main():
     if rows:
         b.append(viz.fig(f"<h2>{L('Who moved', 'Tko se pomaknuo')}</h2><p class='h2sub'>{L('Each person: the time since their previous report (or their last 30 days) against the same number of days before. The last two columns come from sessions read and show only where at least three were read in each period.', 'Svaka osoba: razdoblje od njezina prethodnog izvještaja (ili zadnjih 30 dana) u odnosu na jednako dugo razdoblje prije. Zadnja dva stupca dolaze iz pročitanih sesija i prikazuju se samo gdje su u svakom razdoblju pročitane barem tri.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Period', 'Razdoblje')}</th>" + ''.join(f'<th>{E(h)}</th>' for _, h in tk) + '</tr>' + ''.join(rows) + '</table></div>', 'who-moved'))
 
+    # ----- month by month, per person
+    mk = [x for x in audit.month_metrics() if x[3]]
+    rows = []
+    for p in P:
+        ms = p.get('monthly') or []
+        if len(ms) < 3: continue
+        cells = ''
+        for key, label, fmt, better, small in mk:
+            vals = audit.month_series(ms, key); pr = audit.month_pair(ms, vals)
+            if not pr: cells += "<td style='color:var(--mut)'>·</td>"; continue
+            i, j = pr; tips = [f"{audit.mname(x['month'])} {x['month'][:4]}: {fmt(vals[k]) if vals[k] is not None else '·'}" for k, x in enumerate(ms)]
+            cells += f"<td style='min-width:120px'>{viz.monthbars(vals, tips, j, {k for k, x in enumerate(ms) if x.get('partial')}, None, 120, 26)}<div>{E(audit.mname(ms[i]['month']))} {E(fmt(vals[i]))} → {E(audit.mname(ms[j]['month']))} <b>{E(fmt(vals[j]))}</b></div>{audit.verdict_html(audit.judge(vals[i], vals[j], better, small))}</td>"
+        rows.append(f"<tr><td class='name'>{E(p['_n'])}</td>{cells}</tr>")
+    if rows:
+        b.append(viz.fig(f"<h2>{L('Month by month, by person', 'Mjesec po mjesec, po osobi')}</h2><p class='h2sub'>{L('Each bar is one month; the dark one is the last complete month, compared with the month before it. Measures from reading appear only for months with at least three sessions read.', 'Svaki stupac je jedan mjesec; tamni je zadnji potpuni mjesec, uspoređen s mjesecom prije. Mjere iz čitanja prikazuju se samo za mjesece s barem tri pročitane sesije.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f'<th>{E(x[1])}</th>' for x in mk) + '</tr>' + ''.join(rows) + '</table></div>', 'months'))
+
     # ----- what to do first, with names
     seen = collections.defaultdict(list)
     for p in P:
