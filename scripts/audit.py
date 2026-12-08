@@ -522,17 +522,15 @@ def trend_rows(t):
     b, a = t.get('before') or {}, t.get('after') or {}
     if not b.get('prompts') or not a.get('prompts'): return []
     rows = []
-    def add(key, label, fmt, better, small, x=None, y=None):
+    def add(key, label, fmt, better, small, x=None, y=None, floor=0):
         x = b.get(key) if x is None else x; y = a.get(key) if y is None else y
         if x is None or y is None: return
-        v = None
-        if better: v = 'same' if abs(y - x) < small or abs(y - x) < 0.1 * max(abs(x), abs(y)) else ('better' if (y - x) * better > 0 else 'worse')
-        rows.append((key, label, fmt(x), fmt(y), v))
+        rows.append((key, label, fmt(x), fmt(y), judge(x, y, better, small, floor), x, y))
     add('prompts', L('Your prompts', 'Vaše poruke'), nf, 0, 0)
     add('cost', L('Estimated value of use', 'Procijenjena vrijednost korištenja'), money, 0, 0)
     add('prompts_long_share', L('Prompts typed into a very long session', 'Poruke upisane u vrlo dugu sesiju'), pc, -1, 3)
     add('stops_per_100', L('Times the assistant was stopped mid-answer, per 100 prompts', 'Zaustavljanja asistenta usred odgovora, na 100 poruka'), nf, -1, 1)
-    add('limit_hits', L('Usage limit hits', 'Nailasci na ograničenje'), nf, -1, 1)
+    add('limit_hits', L('Usage limit hits', 'Nailasci na ograničenje'), nf, -1, 2, floor=3)
     nb, na = b.get('sessions_read') or 0, a.get('sessions_read') or 0
     if nb >= 3 and na >= 3:
         rd = L(f' (sessions read: {nb} and {na})', f' (pročitanih sesija: {nb} i {na})')
@@ -540,18 +538,22 @@ def trend_rows(t):
         add('done_share', L('Sessions that ended finished or mostly finished', 'Sesije koje su završile dovršeno ili uglavnom dovršeno') + rd, pc, 1, 5, round(100 * b['done'] / nb), round(100 * a['done'] / na))
     return rows
 
-def judge(x, y, better, small):
+def judge(x, y, better, small, floor=0):
+    """better, worse or same. floor: below this level on both sides the number is too small to call (one limit hit more is not a trend)."""
     if not better: return None
+    if max(x, y) < floor: return 'same'
     return 'same' if abs(y - x) < small or abs(y - x) < 0.1 * max(abs(x), abs(y)) else ('better' if (y - x) * better > 0 else 'worse')
 
 def month_metrics():
-    return [('prompts_long_share', L('Prompts typed into a very long session', 'Poruke upisane u vrlo dugu sesiju'), pc, -1, 3),
-            ('corrections_per_100', L('Corrections of the assistant per 100 prompts', 'Ispravci asistenta na 100 poruka'), nf, -1, 0.5),
-            ('done_share', L('Sessions read that ended finished or mostly finished', 'Pročitane sesije koje su završile dovršeno ili uglavnom dovršeno'), pc, 1, 5),
-            ('stops_per_100', L('Times the assistant was stopped, per 100 prompts', 'Zaustavljanja asistenta na 100 poruka'), nf, -1, 1),
-            ('limit_hits', L('Usage limit hits', 'Nailasci na ograničenje'), nf, -1, 1),
-            ('prompts', L('Your prompts', 'Vaše poruke'), nf, 0, 0),
-            ('cost', L('Estimated value of use', 'Procijenjena vrijednost korištenja'), money, 0, 0)]
+    return [('prompts_long_share', L('Prompts typed into a very long session', 'Poruke upisane u vrlo dugu sesiju'), pc, -1, 3, 0),
+            ('corrections_per_100', L('Corrections of the assistant per 100 prompts', 'Ispravci asistenta na 100 poruka'), nf, -1, 0.5, 0),
+            ('done_share', L('Sessions read that ended finished or mostly finished', 'Pročitane sesije koje su završile dovršeno ili uglavnom dovršeno'), pc, 1, 5, 0),
+            ('stops_per_100', L('Times the assistant was stopped, per 100 prompts', 'Zaustavljanja asistenta na 100 poruka'), nf, -1, 1, 0),
+            ('limit_hits', L('Usage limit hits', 'Nailasci na ograničenje'), nf, -1, 2, 3),
+            ('prompts', L('Your prompts', 'Vaše poruke'), nf, 0, 0, 0),
+            ('cost', L('Estimated value of use', 'Procijenjena vrijednost korištenja'), money, 0, 0, 0)]
+
+def arrow(x, y): return '↑' if y > x else '↓' if y < x else '→'
 
 def month_series(ms, key):
     """One value per month, None where there is nothing to go on (no prompts; fewer than three sessions read)."""
@@ -576,18 +578,19 @@ def monthly_block(A):
     ms = A.get('monthly') or []
     if len(ms) < 3: return ''
     cards = []
-    for key, label, fmt, better, small in month_metrics():
+    for key, label, fmt, better, small, floor in month_metrics():
         vals = month_series(ms, key); pr = month_pair(ms, vals)
         if not pr: continue
-        i, j = pr; v = judge(vals[i], vals[j], better, small)
+        i, j = pr; v = judge(vals[i], vals[j], better, small, floor)
         tips = [f"{mname(x['month'])} {x['month'][:4]}: {fmt(vals[k]) if vals[k] is not None else L('too little to go on', 'premalo podataka')}" + (L(' (month not complete)', ' (mjesec nije potpun)') if x.get('partial') else '') for k, x in enumerate(ms)]
-        word = dict(better=L('better than', 'bolje nego'), worse=L('worse than', 'lošije nego'), same=L('about the same as', 'otprilike kao'))
-        st = (word[v] + ' ' if v else L('before that, ', 'prije toga, ')) + f"{mname(ms[i]['month'])}: {fmt(vals[i])}"
+        word = dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))
+        st = f"{arrow(vals[i], vals[j])} " + (word[v] + ' · ' if v else '') + f"{mname(ms[i]['month'])} {fmt(vals[i])}"
         cards.append(viz.metric(fmt(vals[j]), label, dict(better='good', worse='warn').get(v, ''), st,
                                 viz.monthbars(vals, tips, j, {k for k, x in enumerate(ms) if x.get('partial')}, (mname(ms[0]['month']), mname(ms[-1]['month']))), mname(ms[j]['month'])))
     if not cards: return ''
     return viz.fig(f"<h2>{L('Month by month', 'Mjesec po mjesec')}</h2><p class='h2sub'>" +
                    L('The large number is the last complete month, compared with the month before. Each bar is one month; pale bars are months that are not complete (the first and the current one). Rows from reading appear only for months with at least three sessions read.', 'Veliki broj je zadnji potpuni mjesec, u usporedbi s mjesecom prije. Svaki stupac je jedan mjesec; blijedi stupci su nepotpuni mjeseci (prvi i tekući). Mjere iz čitanja prikazuju se samo za mjesece s barem tri pročitane sesije.') +
+                   ('' if (A.get('trend') or {}).get('since') else L(' Run the analysis again in two or three weeks and the report will also show what changed since today.', ' Pokrenite analizu ponovno za dva do tri tjedna pa će izvještaj pokazati i što se promijenilo od danas.')) +
                    "</p><div class='score'>" + ''.join(cards) + '</div>', 'months')
 
 def verdict_html(v):
@@ -605,7 +608,7 @@ def trend_block(A):
     sub = (L('From the day of your last report until now, against the same number of days before it.', 'Od dana prošlog izvještaja do danas, u usporedbi s jednako dugim razdobljem prije njega.') if t.get('since') else
            L('Run the analysis again in two or three weeks: this table will then compare the time since today with the time before, so you see whether the changes helped.', 'Pokrenite analizu ponovno za dva do tri tjedna: tablica će tada usporediti razdoblje od danas s razdobljem prije, pa ćete vidjeti jesu li promjene pomogle.'))
     return viz.fig(f"<h2>{L('Is it getting better', 'Ide li nabolje')}</h2><p class='h2sub'>{sub}</p><div class='wrap'><table><tr><th></th><th class='r'>{E(hb)}</th><th class='r'>{E(ha)}</th><th></th></tr>" +
-                   ''.join(f"<tr><td>{E(l)}</td><td class='r'>{E(x)}</td><td class='r'>{E(y)}</td><td>{verdict_html(v)}</td></tr>" for _, l, x, y, v in rows) + '</table></div>', 'before-after')
+                   ''.join(f"<tr><td>{E(l)}</td><td class='r'>{E(x)}</td><td class='r'>{E(y)}</td><td>{verdict_html(v)}</td></tr>" for _, l, x, y, v, *_ in rows) + '</table></div>', 'before-after')
 
 WEEKDAYS = dict(en=['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], hr=['ponedjeljak', 'utorak', 'srijeda', 'četvrtak', 'petak', 'subota', 'nedjelja'])
 
@@ -853,7 +856,8 @@ def report(A, R, S, steps=(), I=None):
                      ("<p class='chk'>" + L('How you will know it worked: ', 'Kako ćete znati da je pomoglo: ') + E(a['check']) + '</p>' if a.get('check') else '') + '</div>')
         if not top: b.append(f"<p>{L('The evidence does not support a recommendation yet.', 'Iz dostupnih podataka zasad ne proizlazi nijedna preporuka.')}</p>")
         setup = [a for a in setup if a not in top]
-    b.append(monthly_block(A) + trend_block(A))
+    mb = monthly_block(A)
+    b.append(mb + (trend_block(A) if A['trend'].get('since') or not mb else ''))        # before/after only once there is an earlier report to compare with
     # ----- where the use goes
     b.append(viz.fig(f"<h2>{L('Where the use goes', 'Na što odlazi korištenje')}</h2><p class='h2sub'>" +
              L(f"{money(A['cost'])} at list prices across {nf(A['sessions'])} sessions. {pc(A['top10_share'])} of it sits in the 10 largest.", f"{money(A['cost'])} po cjeniku kroz {nf(A['sessions'])} sesija. Od toga je {pc(A['top10_share'])} u 10 najvećih.") + '</p>' + session_map(A, R, S), 'sessions'))
@@ -1159,14 +1163,14 @@ def main():
     else:
         print(L('THREE THINGS FOR NEXT WEEK:', 'TRI STVARI ZA IDUĆI TJEDAN:')); [print(f" {i}. {x['title']}: {x['why']} -> {x['do']}") for i, x in enumerate(next_week(adv), 1)]
     ms = A['monthly']; mm = []
-    for key, label, fmt, better, small in month_metrics():
+    for key, label, fmt, better, small, floor in month_metrics():
         vals = month_series(ms, key); pr = month_pair(ms, vals)
-        if pr: v = judge(vals[pr[0]], vals[pr[1]], better, small); mm.append(f" - {label}: {mname(ms[pr[0]]['month'])} {fmt(vals[pr[0]])} -> {mname(ms[pr[1]]['month'])} {fmt(vals[pr[1]])}" + (f" ({dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))[v]})" if v else ''))
+        if pr: v = judge(vals[pr[0]], vals[pr[1]], better, small, floor); mm.append(f" - {label}: {mname(ms[pr[0]]['month'])} {fmt(vals[pr[0]])} -> {mname(ms[pr[1]]['month'])} {fmt(vals[pr[1]])}" + (f" ({dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))[v]})" if v else ''))
     if len(ms) >= 3 and mm: print(L('MONTH BY MONTH (last two complete months):', 'MJESEC PO MJESEC (zadnja dva potpuna mjeseca):')); [print(x) for x in mm]
     tr = trend_rows(A['trend'])
     if tr:
         hb, ha = trend_heads(A['trend']); print(L('IS IT GETTING BETTER', 'IDE LI NABOLJE') + f' ({hb} -> {ha}):')
-        for _, l, x, y, v in tr: print(f" - {l}: {x} -> {y}" + (f" ({dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))[v]})" if v else ''))
+        for _, l, x, y, v, *_ in tr: print(f" - {l}: {x} -> {y}" + (f" ({dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'), same=L('about the same', 'otprilike isto'))[v]})" if v else ''))
         if not A['trend'].get('since'): print('   (First comparison is the last 30 days against the 30 before. Run again in two or three weeks to compare against today.)')
     pl, ph = plan_lines(A)
     if pl:

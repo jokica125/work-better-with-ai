@@ -146,33 +146,66 @@ def main():
         else: rows.append(f"<tr><td class='name'>{E(p['_n'])}</td><td>{L('nothing stands out yet', 'zasad ništa ne odskače')}</td><td></td><td>{E(strength(p))}</td></tr>")
     b.append(viz.fig(f"<h2>{L('The next step for each person', 'Sljedeći korak za svaku osobu')}</h2><p class='h2sub'>{L('The one thing each person would gain most from, by their own report, and what already goes well. A starting point for a conversation with them.', 'Jedna stvar od koje bi svaka osoba imala najviše koristi, prema njezinu vlastitom izvještaju, i ono što joj već ide dobro. Polazište za razgovor s njom.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Work on next', 'Na čemu raditi')}</th><th>{L('Why', 'Zašto')}</th><th>{L('Already goes well', 'Već ide dobro')}</th></tr>" + ''.join(rows) + '</table></div>', 'next-steps'))
 
-    # ----- who moved
-    tk = [('prompts_long_share', L('Prompts in very long sessions', 'Poruke u vrlo dugim sesijama')), ('stops_per_100', L('Stops per 100 prompts', 'Zaustavljanja na 100 poruka')),
-          ('limit_hits', L('Limit hits', 'Nailasci na ograničenje')), ('corrections_per_100', L('Corrections per 100 prompts', 'Ispravci na 100 poruka')), ('done_share', L('Finished or mostly finished', 'Dovršeno ili uglavnom dovršeno'))]
-    rows = []
-    for p in P:
-        t = p.get('trend'); tr = {k: (x, y, v) for k, _, x, y, v in audit.trend_rows(t)}
-        if not tr: continue
-        when = L(f"since {date(t['since'])}", f"od {date(t['since'])}") if t.get('since') else L('last 30 days', 'zadnjih 30 dana')
-        rows.append(f"<tr><td class='name'>{E(p['_n'])}</td><td class='note'>{E(when)}</td>" + ''.join(f"<td>{E(tr[k][0])} → {E(tr[k][1])}<br>{audit.verdict_html(tr[k][2])}</td>" if k in tr else "<td style='color:var(--mut)'>·</td>" for k, _ in tk) + '</tr>')
-    if rows:
-        b.append(viz.fig(f"<h2>{L('Who moved', 'Tko se pomaknuo')}</h2><p class='h2sub'>{L('Each person: the time since their previous report (or their last 30 days) against the same number of days before. The last two columns come from sessions read and show only where at least three were read in each period.', 'Svaka osoba: razdoblje od njezina prethodnog izvještaja (ili zadnjih 30 dana) u odnosu na jednako dugo razdoblje prije. Zadnja dva stupca dolaze iz pročitanih sesija i prikazuju se samo gdje su u svakom razdoblju pročitane barem tri.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Period', 'Razdoblje')}</th>" + ''.join(f'<th>{E(h)}</th>' for _, h in tk) + '</tr>' + ''.join(rows) + '</table></div>', 'who-moved'))
-
-    # ----- month by month, per person
+    # ----- is the team getting better: who moved which way, then every measure over the months
     mk = [x for x in audit.month_metrics() if x[3]]
-    rows = []
-    for p in P:
-        ms = p.get('monthly') or []
-        if len(ms) < 3: continue
-        cells = ''
-        for key, label, fmt, better, small in mk:
-            vals = audit.month_series(ms, key); pr = audit.month_pair(ms, vals)
-            if not pr: cells += "<td style='color:var(--mut)'>·</td>"; continue
-            i, j = pr; tips = [f"{audit.mname(x['month'])} {x['month'][:4]}: {fmt(vals[k]) if vals[k] is not None else '·'}" for k, x in enumerate(ms)]
-            cells += f"<td style='min-width:120px'>{viz.monthbars(vals, tips, j, {k for k, x in enumerate(ms) if x.get('partial')}, None, 120, 26)}<div>{E(audit.mname(ms[i]['month']))} {E(fmt(vals[i]))} → {E(audit.mname(ms[j]['month']))} <b>{E(fmt(vals[j]))}</b></div>{audit.verdict_html(audit.judge(vals[i], vals[j], better, small))}</td>"
-        rows.append(f"<tr><td class='name'>{E(p['_n'])}</td>{cells}</tr>")
-    if rows:
-        b.append(viz.fig(f"<h2>{L('Month by month, by person', 'Mjesec po mjesec, po osobi')}</h2><p class='h2sub'>{L('Each bar is one month; the dark one is the last complete month, compared with the month before it. Measures from reading appear only for months with at least three sessions read.', 'Svaki stupac je jedan mjesec; tamni je zadnji potpuni mjesec, uspoređen s mjesecom prije. Mjere iz čitanja prikazuju se samo za mjesece s barem tri pročitane sesije.')}</p><div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th>" + ''.join(f'<th>{E(x[1])}</th>' for x in mk) + '</tr>' + ''.join(rows) + '</table></div>', 'months'))
+    word = dict(better=L('better', 'bolje'), worse=L('worse', 'lošije'))
+    def grid(mode):
+        rows = []
+        for pi, p in enumerate(P):
+            ms = p.get('monthly') or []; t = p.get('trend') or {}; cells = ''; nb = nw = 0; got = False
+            if mode == 'month' and len(ms) < 3: continue
+            if mode == 'since':
+                if not t.get('since'): continue
+                tr = {r[0]: r for r in audit.trend_rows(t)}
+            for key, label, fmt, better, small, floor in mk:
+                if mode == 'month':
+                    vals = audit.month_series(ms, key); pr = audit.month_pair(ms, vals)
+                    if not pr: cells += "<td class='dg' style='color:var(--mut)'>·</td>"; continue
+                    x, y = vals[pr[0]], vals[pr[1]]; v = audit.judge(x, y, better, small, floor); was = audit.mname(ms[pr[0]]['month']); now = audit.mname(ms[pr[1]]['month'])
+                else:
+                    if key not in tr: cells += "<td class='dg' style='color:var(--mut)'>·</td>"; continue
+                    v, x, y = tr[key][4], tr[key][5], tr[key][6]; was = L('before', 'prije'); now = L('since', 'od tada')
+                got = True; nb += v == 'better'; nw += v == 'worse'
+                cells += f"<td class='dg {v if v in word else ''}' title='{E(label)}: {E(was)} {E(fmt(x))}, {E(now)} {E(fmt(y))}'><b>{E(fmt(y))}</b> {audit.arrow(x, y)}<small>{E(was)} {E(fmt(x))}</small></td>"
+            if not got: continue
+            summ = (f"<span class='tag better'>{nb} {word['better']}</span>" if nb else '') + (f"<span class='tag worse'>{nw} {word['worse']}</span>" if nw else '') or f"<span class='tag same'>{L('no clear change', 'bez jasne promjene')}</span>"
+            sub = f"<small class='note' style='display:block;font-weight:400'>{L('since', 'od')} {E(date(t['since']))}</small>" if mode == 'since' else ''
+            rows.append(f"<tr data-p='{pi}'><td class='name'>{E(p['_n'])}{sub}</td><td>{summ}</td>{cells}</tr>")
+        if not rows: return ''
+        return f"<div class='wrap'><table><tr><th>{L('Person', 'Osoba')}</th><th>{L('Direction', 'Smjer')}</th>" + ''.join(f'<th>{E(x[1])}</th>' for x in mk) + '</tr>' + ''.join(rows) + '</table></div>'
+    gm, gs = grid('month'), grid('since')
+    if gm or gs:
+        tabs = ''
+        if gm and gs: tabs = f"<div class='tabs'><button class='copy cur' onclick=\"sw(this,'g-month')\">{L('Last two complete months', 'Zadnja dva potpuna mjeseca')}</button><button class='copy' onclick=\"sw(this,'g-since')\">{L('Since each person’s last report', 'Od zadnjeg izvještaja svake osobe')}</button></div>"
+        panes = (f"<div class='pane' id='g-month'>{gm}</div>" if gm else '') + (f"<div class='pane' id='g-since'{' style=\"display:none\"' if gm else ''}>{gs}</div>" if gs else '')
+        b.append(viz.fig(f"<h2>{L('Is the team getting better', 'Ide li timu nabolje')}</h2><p class='h2sub'>" +
+                         (L('Each cell: the last complete month, an arrow for which way the number went, and the month before in small print. ', 'U svakom polju: zadnji potpuni mjesec, strelica za smjer u kojem se broj pomaknuo i sitno mjesec prije. ') if gm else L('Each cell: the time since that person’s last report against the same number of days before it. ', 'U svakom polju: razdoblje od zadnjeg izvještaja te osobe u odnosu na jednako dugo razdoblje prije. ')) +
+                         L('Green is a change for the better, red for the worse; no colour means too small a change to call. Measures from reading need at least three sessions read in each period.', 'Zeleno je promjena nabolje, crveno nagore; bez boje znači da je promjena premala za zaključak. Mjere iz čitanja traže barem tri pročitane sesije u svakom razdoblju.') + '</p>' + tabs + panes, 'direction'))
+    months = sorted({x['month'] for p in P for x in p.get('monthly') or []})
+    if len(months) >= 3:
+        flag = lambda m: [bool(x.get('partial')) for p in P for x in p.get('monthly') or [] if x['month'] == m]
+        cut = any(flag(months[-1]))                      # an incomplete month would read as a drop, so the charts stop at the last complete one
+        if cut: months = months[:-1]
+        if len(months) > 3 and all(flag(months[0])): months = months[1:]
+        many = len(P) > 8; xl = [audit.mname(m) for m in months]; charts = []; pale = False
+        for key, label, fmt, better, small, floor in mk:
+            ser = []
+            for pi, p in enumerate(P):
+                ms = p.get('monthly') or []; d = dict(zip([x['month'] for x in ms], audit.month_series(ms, key)))
+                ser.append((p['_n'], f's{pi + 1}', [d.get(m) for m in months], str(pi)))
+            summ = None
+            if many:
+                med = []
+                for i in range(len(months)):
+                    vs = sorted(s[2][i] for s in ser if s[2][i] is not None); med.append(None if not vs else (vs[len(vs) // 2] if len(vs) % 2 else (vs[len(vs) // 2 - 1] + vs[len(vs) // 2]) / 2))
+                summ = (L('team median', 'medijan tima'), med)
+            c = viz.lines(ser, xl, fmt, pale, summ)
+            if c: charts.append(viz.fig(f"<h3>{E(label)}</h3>" + c, 'trend-' + key))
+        if charts:
+            b.append(f"<h3>{L('Every measure, month by month', 'Svaka mjera, mjesec po mjesec')}</h3><p class='note'>" +
+                     (L('One grey line per person and the team median in black; point at a name in any table to see that person’s line.', 'Jedna siva linija po osobi i medijan tima crno; pokažite na ime u bilo kojoj tablici da vidite liniju te osobe.') if many else
+                      L('One line per person, all on the same scale. Point at a name or a line to follow that person through every chart.', 'Jedna linija po osobi, sve u istom mjerilu. Pokažite na ime ili liniju da tu osobu pratite kroz sve grafove.')) +
+                     (L(' The current month is left out because it is not complete yet.', ' Tekući mjesec nije prikazan jer još nije potpun.') if cut else '') + "</p><div class='two'>" + ''.join(f'<div>{c}</div>' for c in charts) + '</div>')
 
     # ----- what to do first, with names
     seen = collections.defaultdict(list)

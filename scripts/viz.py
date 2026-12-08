@@ -61,6 +61,11 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 .copy{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:4px 12px;cursor:pointer}
 details{margin:12px 0}summary{cursor:pointer;font-weight:600}
 .fig{position:relative}.fig>h2,.fig>h3{padding-right:56px}.png{position:absolute;right:0;top:0;font:inherit;font-size:11px;border:1px solid var(--line);background:var(--card);color:var(--mut);border-radius:6px;padding:1px 7px;cursor:pointer;opacity:.6}.png:hover{opacity:1}.fig.nh>.png{top:-24px}
+td.dg{white-space:nowrap;border-left:2px solid var(--card);border-bottom:2px solid var(--card);font-variant-numeric:tabular-nums}td.dg b{font-size:16px}td.dg small{display:block;color:var(--mut);font-size:12px}
+td.dg.better{background:rgba(10,172,35,.16)}td.dg.worse{background:rgba(220,60,61,.16)}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:20px;padding:1px 9px;margin-right:4px;white-space:nowrap}.tag.better{background:rgba(10,172,35,.16);color:var(--goodink)}.tag.worse{background:rgba(220,60,61,.16);color:var(--bad)}.tag.same{color:var(--mut);font-weight:400;padding-left:0}
+.ln{transition:opacity .12s}.hl .ln{opacity:.1}.hl .ln.on{opacity:1}.hl tr[data-p]{opacity:.4}.hl tr[data-p].on{opacity:1}
+.tabs{margin:0 0 10px}.tabs .copy{margin-right:6px}.tabs .copy.cur{background:var(--ink);color:var(--card);border-color:var(--ink)}
 .dl{font-weight:600;white-space:nowrap}.dl.better{color:var(--goodink)}.dl.worse{color:var(--bad)}.dl.same{color:var(--mut);font-weight:400}
 @media print{details{display:block}.copy,.png{display:none}}
 """
@@ -72,7 +77,11 @@ var svg="<svg xmlns='http://www.w3.org/2000/svg' width='"+w+"' height='"+h+"' vi
 var im=new Image();im.onload=function(){try{var k=2,cv=document.createElement('canvas');cv.width=w*k;cv.height=h*k;var x=cv.getContext('2d');x.scale(k,k);x.drawImage(im,0,0,w,h);var a=document.createElement('a');a.download=(f.getAttribute('data-name')||'chart')+'.png';a.href=cv.toDataURL('image/png');document.body.appendChild(a);a.click();a.remove();window.__png=a.href.length}catch(e){window.__png='error: '+e;alert(b.getAttribute('data-fail'))}};
 im.onerror=function(){window.__png='error: image';alert(b.getAttribute('data-fail'))};im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)}"""
 
-JS = PNG_JS + "function cp(b){var t=b.parentNode.querySelector('pre').innerText;navigator.clipboard&&navigator.clipboard.writeText(t).then(function(){var o=b.textContent;b.textContent='✓';setTimeout(function(){b.textContent=o},1200)})}"
+HL_JS = """document.addEventListener('mouseover',function(e){var t=e.target.closest?e.target.closest('[data-p]'):null;document.querySelectorAll('.on').forEach(function(x){x.classList.remove('on')});
+if(t){document.body.classList.add('hl');document.querySelectorAll('[data-p="'+t.getAttribute('data-p')+'"]').forEach(function(x){x.classList.add('on')})}else document.body.classList.remove('hl')});
+function sw(b,id){var f=b.closest('.fig');f.querySelectorAll('.pane').forEach(function(x){x.style.display=x.id==id?'':'none'});f.querySelectorAll('.tabs .copy').forEach(function(x){x.classList.toggle('cur',x==b)})}"""
+
+JS = PNG_JS + HL_JS + "function cp(b){var t=b.parentNode.querySelector('pre').innerText;navigator.clipboard&&navigator.clipboard.writeText(t).then(function(){var o=b.textContent;b.textContent='✓';setTimeout(function(){b.textContent=o},1200)})}"
 
 
 def page(title, body, lang):
@@ -231,6 +240,52 @@ def monthbars(vals, tips, hi=None, fade=(), labels=None, W=230, H=64):
         g.append(f"<g><title>{E(tips[i])}</title><rect x='{x:.1f}' y='0' width='{bw:.1f}' height='{H}' fill='transparent'/><rect x='{x + 1:.1f}' y='{ph + 2 - h:.1f}' width='{max(1, bw - 2):.1f}' height='{h:.1f}' rx='2' fill='var(--bar)' fill-opacity='{op}'/></g>")
     if labels: g.append(f"<text x='0' y='{H - 2}' style='font-size:10px'>{E(labels[0])}</text><text x='{W}' y='{H - 2}' text-anchor='end' style='font-size:10px'>{E(labels[1])}</text>")
     return f"<svg viewBox='0 0 {W} {H}' role='img' style='width:100%;max-width:{W}px'>{''.join(g)}</svg>"
+
+
+def lines(series, xlabels, fmt=str, pale_last=False, summary=None, W=470, H=210):
+    """One line per series over the same x positions, on one scale from zero. series: [(name, css colour variable or None,
+    [value or None per x], key)]. A gap in the values breaks the line. With summary=(label, values) the series are drawn
+    pale and the summary line is drawn dark over them: for when there are too many series to tell apart.
+    Elements of one series carry data-p=key, so hovering a name anywhere on the page can highlight it."""
+    allv = [v for s in series for v in s[2] if v is not None] + ([v for v in summary[1] if v is not None] if summary else [])
+    if not allv: return ''
+    mx = max(allv) or 1; n = len(xlabels); L, R, T, Bm = 8, 118, 22, 22; pw = W - L - R; ph = H - T - Bm
+    X = lambda i: L + (pw * i / (n - 1) if n > 1 else pw / 2); Y = lambda v: T + ph * (1 - v / mx); g = []
+    if pale_last and n > 1: g.append(f"<rect x='{X(n - 1) - pw / (n - 1) / 2:.1f}' y='{T}' width='{pw / (n - 1) / 2 + 4:.1f}' height='{ph}' fill='var(--off)' fill-opacity='.45'/>")
+    g.append(f"<line x1='{L}' x2='{L + pw}' y1='{T + ph}' y2='{T + ph}' stroke='var(--grid)'/><line x1='{L}' x2='{L + pw}' y1='{T}' y2='{T}' stroke='var(--grid)' stroke-dasharray='2 4'/><line x1='{L}' x2='{L + pw}' y1='{T + ph / 2}' y2='{T + ph / 2}' stroke='var(--grid)' stroke-dasharray='2 4'/><text x='{L}' y='{T - 6}'>{E(fmt(mx))}</text>")
+    step = 1 if n <= 10 else 2
+    for i, t in enumerate(xlabels):
+        if i % step == 0 or i == n - 1: g.append(f"<text x='{X(i):.1f}' y='{H - 6}' text-anchor='{'start' if i == 0 else 'middle'}' style='font-size:10px'>{E(t)}</text>")
+    def draw(name, col, vals, key, width, op, dots=True):
+        d = ''; pen = False; out = ''
+        for i, v in enumerate(vals):
+            if v is None: pen = False; continue
+            d += f"{'L' if pen else 'M'}{X(i):.1f} {Y(v):.1f}"; pen = True
+        out += f"<path d='{d}' fill='none' stroke='{col}' stroke-width='{width}' stroke-linejoin='round' stroke-linecap='round' stroke-opacity='{op}'/>"
+        if dots:
+            for i, v in enumerate(vals):
+                if v is not None: out += f"<g><title>{E(name)} · {E(xlabels[i])}: {E(fmt(v))}</title><circle cx='{X(i):.1f}' cy='{Y(v):.1f}' r='9' fill='transparent'/><circle cx='{X(i):.1f}' cy='{Y(v):.1f}' r='{width + 0.6}' fill='{col}' fill-opacity='{op}' stroke='var(--bg)' stroke-width='1'/></g>"
+        return f"<g class='ln'{'' if key is None else f' data-p=\'{E(key)}\''}>{out}"
+    ends = []
+    for name, col, vals, key in series:
+        last = next(((i, v) for i, v in reversed(list(enumerate(vals))) if v is not None), None)
+        if not last: continue
+        c = 'var(--s9)' if summary else f'var(--{col})'
+        ends.append([Y(last[1]), name, c, key, draw(name, c, vals, key, 1.2 if summary else 2, 0.5 if summary else 1), last[1]])
+    ends.sort(key=lambda e: e[0])
+    if not summary:                                        # names at the line ends, nudged apart so they do not overlap
+        for i in range(1, len(ends)): ends[i][0] = max(ends[i][0], ends[i - 1][0] + 13)
+        over = (ends[-1][0] - (T + ph + 4)) if ends else 0
+        if over > 0:
+            for e in ends: e[0] -= over
+            for i in range(len(ends) - 2, -1, -1): ends[i][0] = min(ends[i][0], ends[i + 1][0] - 13)
+    for y, name, c, key, body, v in ends:
+        lab = '' if summary else f"<text x='{L + pw + 10}' y='{y + 4:.1f}' style='fill:var(--ink)'><tspan style='fill:{c}'>●</tspan> {E(name if len(name) <= 15 else name[:14] + '…')}</text>"
+        g.append(body + lab + '</g>')
+    if summary:
+        c = 'var(--ink)'; last = next((v for v in reversed(summary[1]) if v is not None), None)
+        g.append(draw(summary[0], c, summary[1], None, 2.6, 1).replace("class='ln'", "class='md'") + (f"<text x='{L + pw + 10}' y='{Y(last) + 4:.1f}' style='fill:var(--ink);font-weight:600'>{E(summary[0])}</text>" if last is not None else '') + '</g>')
+    return f"<svg viewBox='0 0 {W} {H}' role='img'>{''.join(g)}</svg>"
 
 
 def heat_cell(share, text, flag=False, cap=0.6):

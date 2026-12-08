@@ -28,7 +28,7 @@ You ask your assistant "how am I doing with Claude?" (or Codex). It reads the se
 **For a team lead**
 
 - Each person gets one small file to send: counts and fixed categories only. No session titles, no messages, no file names.
-- The lead combines those files into one page: every person by name, how their sessions end, where each one needs help, the one next step for each person, each person month by month, who moved since their last report, what to practise first as a team, shared instructions worth adding for everyone, and whether each person's plan fits their use.
+- The lead combines those files into one page: every person by name, how their sessions end, where each one needs help, the one next step for each person, whether the team is getting better (who moved which way last month, and every measure as a line per person across the months), what to practise first as a team, shared instructions worth adding for everyone, and whether each person's plan fits their use.
 
 ## Install
 
